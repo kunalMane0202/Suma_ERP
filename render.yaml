@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: suma-erp-api-km
+    runtime: docker
+    region: singapore
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SUMA_PORT
+        value: "10000"
+      - key: JAVA_OPTS
+        value: "-XX:MaxRAMPercentage=60 -XX:+UseSerialGC"
+      - key: SUMA_DB_POOL
+        value: "5"
+      - key: SUMA_DB_URL
+        sync: false
+      - key: SUMA_DB_MIGRATION_URL
+        sync: false
+      - key: SUMA_DB_USER
+        sync: false
+      - key: SUMA_DB_PASSWORD
+        sync: false
+      - key: SUMA_JWT_SECRET
+        generateValue: true
+      - key: SUMA_ENCRYPTION_KEY
+        generateValue: true
+      - key: SUMA_ADMIN_PASSWORD
+        sync: false
+      - key: SUMA_CORS_ORIGINS
+        sync: false
+      - key: SUMA_PUBLIC_URL
+        sync: false
+      - key: SUMA_COOKIE_SECURE
+        value: "true"
+      - key: SUMA_API_DOCS_ENABLED
+        value: "false"
+      - key: SUMA_DEMO_DATA
+        value: "false"
+      - key: SUMA_SCHEDULING_ENABLED
+        value: "true"

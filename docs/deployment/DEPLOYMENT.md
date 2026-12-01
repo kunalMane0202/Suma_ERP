@@ -1,5 +1,36 @@
 # Deployment guide
 
+## Free-tier preview (Neon + Render + Vercel)
+
+This setup is intended for a demo or evaluation, not production. Render's free
+web service sleeps after 15 minutes without traffic, can take about a minute to
+wake, and has ephemeral storage. Uploaded files can be lost when it restarts.
+Email delivery also needs an SMTP provider; without one, queued messages are
+not delivered. Vercel's Hobby plan and Render's free services have usage and
+eligibility limits, so check the provider terms for your intended use.
+
+1. Create a Neon Postgres project on the free plan in Singapore
+   (`aws-ap-southeast-1`), and use its default branch.
+2. In Render, create a Blueprint from this repository's `render.yaml`. Choose
+   the free plan. Use Neon's pooled connection for `SUMA_DB_URL` and its
+   direct connection for `SUMA_DB_MIGRATION_URL`; convert each URL to
+   `jdbc:postgresql://...` and include `?sslmode=require`. Set
+   `SUMA_DB_USER` and `SUMA_DB_PASSWORD` from the same Neon connection details.
+   Choose a strong `SUMA_ADMIN_PASSWORD`.
+3. In Vercel, import the repository with `frontend` as the root directory.
+   Its `vercel.json` sends `/api/*` through Render so the refresh cookie stays
+   same-site. If Render assigns a different service URL, update the API rewrite
+   in `frontend/vercel.json` to that URL and redeploy Vercel.
+4. Set Render's `SUMA_CORS_ORIGINS` and `SUMA_PUBLIC_URL` to the exact Vercel
+   production URL, then redeploy the backend.
+5. After the Render health check passes, open the Vercel URL and sign in with
+   `admin` and the `SUMA_ADMIN_PASSWORD` set for Render. Change that password
+   after first sign-in.
+
+The Render Blueprint generates the JWT and encryption secrets. Keep the
+database password and administrator password in provider secret settings only;
+do not commit them or paste them into chat.
+
 ## Configuration reference (environment variables)
 
 | Variable | Purpose | Default (dev) |

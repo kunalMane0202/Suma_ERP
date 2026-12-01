@@ -12,6 +12,6 @@ WORKDIR /app
 COPY --from=build /src/target/suma-tracking-tool-*.jar app.jar
 RUN mkdir -p /app/uploads && chown -R suma:suma /app
 USER suma
-EXPOSE 8080
+EXPOSE 10000
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75"
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]
