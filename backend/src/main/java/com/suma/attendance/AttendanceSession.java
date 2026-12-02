@@ -42,6 +42,8 @@ public class AttendanceSession {
     private Instant lastActivityAt;
     @Column(name = "login_ip", length = 45)
     private String loginIp;
+    @Column(name = "login_ip_source", length = 24)
+    private String loginIpSource;
     @Column(name = "user_agent", length = 500)
     private String userAgent;
     @Column(length = 60)

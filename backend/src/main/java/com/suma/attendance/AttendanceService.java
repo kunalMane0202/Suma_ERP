@@ -82,6 +82,7 @@ public class AttendanceService implements SessionLifecycleListener {
         s.setLastHeartbeatAt(at);
         s.setLastActivityAt(at);
         s.setLoginIp(ci.ip());
+        s.setLoginIpSource(ci.ipSource());
         s.setUserAgent(ci.userAgent());
         s.setDevice(ci.device());
         s.setBrowser(ci.browser());

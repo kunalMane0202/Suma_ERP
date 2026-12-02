@@ -27,7 +27,10 @@ public final class UserDtos {
     public record UserResponse(UUID id, String employeeCode, String username, String email, String fullName, String phone,
                                String jobTitle, String role, UUID shiftId, String shiftName, Set<Integer> weeklyOffs,
                                String timezone, Integer maxOpenTickets, String status, Instant lastLoginAt, String lastLoginIp,
-                               Instant createdAt, List<ProjectAllocation> projects, List<String> teams, Long openTickets) {}
+                               Instant createdAt, List<ProjectAllocation> projects, List<String> teams, Long openTickets,
+                               SignIn lastSignIn) {}
+
+    public record SignIn(Instant loginAt, String loginIp, String loginIpSource, String device, String browser) {}
 
     public record UserSummary(UUID id, String employeeCode, String fullName, String role, String email) {}
 

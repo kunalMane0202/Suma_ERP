@@ -68,6 +68,7 @@ export interface UserRow {
   id: string; employeeCode: string; username: string; email: string; fullName: string; phone?: string; jobTitle?: string; role: Role;
   shiftId?: string; shiftName?: string; weeklyOffs: number[]; timezone?: string; maxOpenTickets?: number; status: string;
   lastLoginAt?: string; lastLoginIp?: string; createdAt: string;
+  lastSignIn?: { loginAt: string; loginIp?: string | null; loginIpSource?: string | null; device?: string | null; browser?: string | null } | null;
   projects: { projectId: string; projectCode: string; projectName: string; designation: string; allocationPercent: number; primary: boolean }[];
   teams: string[]; openTickets?: number;
 }

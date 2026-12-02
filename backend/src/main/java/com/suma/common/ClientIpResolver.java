@@ -2,10 +2,13 @@ package com.suma.common;
 
 import com.suma.config.SumaProperties;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.web.util.matcher.IpAddressMatcher;
 import org.springframework.stereotype.Component;
 
 import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -17,34 +20,56 @@ import java.util.regex.Pattern;
 @Component
 public class ClientIpResolver {
     private static final Pattern IP_CHARS = Pattern.compile("^[0-9a-fA-F:.]+$");
+    private static final Pattern IPV4 = Pattern.compile("(?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){3}");
     private final List<IpAddressMatcher> trusted = new ArrayList<>();
 
-    public ClientIpResolver(SumaProperties props) {
+    private final byte[] portalProxyKey;
+
+    public ClientIpResolver(SumaProperties props, @Value("${suma.portal-proxy-key:}") String key) {
+        if (!key.isEmpty() && (key.isBlank() || key.length() < 32)) {
+            throw new IllegalArgumentException("SUMA_PORTAL_PROXY_KEY must have at least 32 characters");
+        }
+        this.portalProxyKey = key.getBytes(StandardCharsets.UTF_8);
         for (String cidr : props.trustedProxies()) {
             trusted.add(new IpAddressMatcher(cidr));
         }
     }
 
     public String resolve(HttpServletRequest request) {
+        return origin(request).ip();
+    }
+
+    private record Origin(String ip, String source) {}
+
+    private Origin origin(HttpServletRequest request) {
+        String key = request.getHeader("X-Suma-Proxy-Key");
+        if (portalProxyKey.length > 0 && key != null
+                && MessageDigest.isEqual(portalProxyKey, key.getBytes(StandardCharsets.UTF_8))) {
+            var values = request.getHeaders("X-Vercel-Forwarded-For");
+            if (values != null && values.hasMoreElements()) {
+                String ip = literal(values.nextElement());
+                if (ip != null && !values.hasMoreElements()) return new Origin(ip, "VERCEL_EDGE");
+            }
+        }
         String remote = normalize(request.getRemoteAddr());
-        if (remote == null) remote = "0.0.0.0";
-        if (!isTrusted(remote)) return remote;
-        String xff = request.getHeader("X-Forwarded-For");
-        if (xff == null || xff.isBlank()) return remote;
-        String[] parts = xff.split(",");
+        if (remote == null) return new Origin("0.0.0.0", "UNAVAILABLE");
+        Origin peer = new Origin(remote, "CONNECTION_PEER");
+        if (!isTrusted(remote)) return peer;
+        var forwarded = java.util.Collections.list(request.getHeaders("X-Forwarded-For"));
+        String[] parts = String.join(",", forwarded).split(",", -1);
         for (int i = parts.length - 1; i >= 0; i--) {
             String candidate = normalize(parts[i]);
-            if (candidate == null) return remote; // malformed chain: fall back to the proxy address
-            if (!isTrusted(candidate)) return candidate;
+            if (candidate == null) return peer;
+            if (!isTrusted(candidate)) return new Origin(candidate, "TRUSTED_PROXY");
         }
-        return remote;
+        return peer;
     }
 
     public ClientInfo clientInfo(HttpServletRequest request) {
-        String ip = resolve(request);
+        Origin origin = origin(request);
         String ua = request.getHeader("User-Agent");
         if (ua != null && ua.length() > 500) ua = ua.substring(0, 500);
-        return new ClientInfo(ip, version(ip), ua, UserAgentParser.device(ua), UserAgentParser.browser(ua));
+        return new ClientInfo(origin.ip(), version(origin.ip()), ua, UserAgentParser.device(ua), UserAgentParser.browser(ua), origin.source());
     }
 
     boolean isTrusted(String ip) {
@@ -76,7 +101,17 @@ public class ClientIpResolver {
         }
         int zone = s.indexOf('%');
         if (zone > 0) s = s.substring(0, zone);
-        if (!IP_CHARS.matcher(s).matches()) return null;
+        return literal(s);
+    }
+
+    private static String literal(String s) {
+        // InetAddress also accepts hostnames and abbreviated IPv4. Only parse complete numeric addresses.
+        if (s.length() > 45 || !IP_CHARS.matcher(s).matches()) return null;
+        if (!s.contains(":")) {
+            if (!IPV4.matcher(s).matches()) return null;
+            for (String octet : s.split("\\.")) if (Integer.parseInt(octet) > 255) return null;
+            return s;
+        }
         try {
             // Literal only (validated characters), so no DNS lookup happens.
             InetAddress addr = InetAddress.getByName(s);

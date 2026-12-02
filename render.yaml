@@ -34,6 +34,8 @@ services:
         sync: false
       - key: SUMA_COOKIE_SECURE
         value: "true"
+      - key: SUMA_PORTAL_PROXY_KEY
+        generateValue: true
       - key: SUMA_API_DOCS_ENABLED
         value: "false"
       - key: SUMA_DEMO_DATA

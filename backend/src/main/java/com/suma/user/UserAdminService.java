@@ -83,7 +83,29 @@ public class UserAdminService {
         Set<UUID> ids = visibleUserIds(CurrentUser.get());
         var p = users.search(blank(q), blank(role), blank(status), ids != null, ids == null ? Set.of(new UUID(0, 0)) : ids,
                 PageRequest.of(page, Math.min(size, 200), Sort.by("fullName")));
-        return PageResponse.of(p, u -> toResponse(u, false));
+        var signIns = latestSignIns(p.getContent());
+        return PageResponse.of(p, u -> toResponse(u, false, signIns.get(u.getId())));
+    }
+
+    private Map<UUID, UserDtos.SignIn> latestSignIns(List<User> page) {
+        var visible = scope.attendanceVisibleUserIds(CurrentUser.get());
+        var ids = page.stream().map(User::getId).filter(id -> visible == null || visible.contains(id)).toList();
+        Map<UUID, UserDtos.SignIn> result = new HashMap<>();
+        if (ids.isEmpty()) return result;
+        jdbc.query("""
+                select u.id, coalesce(s.created_at, u.last_login_at) as login_at,
+                       case when s.id is null then u.last_login_ip else s.ip_address end as login_ip,
+                       a.login_ip_source, s.device, s.browser
+                from users u
+                left join lateral (select id, created_at, ip_address, device, browser from user_sessions
+                    where user_id = u.id order by created_at desc, id desc limit 1) s on true
+                left join attendance_sessions a on a.auth_session_id = s.id
+                where u.id in (:ids) and coalesce(s.created_at, u.last_login_at) is not null
+                """, new MapSqlParameterSource("ids", ids), rs -> {
+            result.put(rs.getObject("id", UUID.class), new UserDtos.SignIn(rs.getTimestamp("login_at").toInstant(),
+                    rs.getString("login_ip"), rs.getString("login_ip_source"), rs.getString("device"), rs.getString("browser")));
+        });
+        return result;
     }
 
     @Transactional(readOnly = true)
@@ -267,6 +289,10 @@ public class UserAdminService {
     }
 
     private UserDtos.UserResponse toResponse(User u, boolean detail) {
+        return toResponse(u, detail, latestSignIns(List.of(u)).get(u.getId()));
+    }
+
+    private UserDtos.UserResponse toResponse(User u, boolean detail, UserDtos.SignIn signIn) {
         List<UserDtos.ProjectAllocation> projects = List.of();
         List<String> teams = List.of();
         Long open = null;
@@ -284,8 +310,8 @@ public class UserAdminService {
         return new UserDtos.UserResponse(u.getId(), u.getEmployeeCode(), u.getUsername(), u.getEmail(), u.getFullName(), u.getPhone(),
                 u.getJobTitle(), u.roleCode(), s == null ? null : s.getId(), s == null ? null : s.getName(),
                 u.getWeeklyOffs().stream().map(Short::intValue).collect(Collectors.toCollection(TreeSet::new)),
-                u.getTimezone(), u.getMaxOpenTickets(), u.getStatus(), u.getLastLoginAt(), u.getLastLoginIp(), u.getCreatedAt(),
-                projects, teams, open);
+                u.getTimezone(), u.getMaxOpenTickets(), u.getStatus(), u.getLastLoginAt(),
+                signIn == null ? null : signIn.loginIp(), u.getCreatedAt(), projects, teams, open, signIn);
     }
 
     private static String blank(String s) {

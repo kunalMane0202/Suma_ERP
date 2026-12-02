@@ -33,6 +33,21 @@ do not commit them or paste them into chat.
 
 ## Configuration reference (environment variables)
 
+### Sign-in IP and device reporting
+
+People & teams shows the latest successful sign-in for each reporting user. Team attendance has per-session details in the daily and monthly reports. The recorded address is the address visible to the portal at sign-in. Several employees behind an office gateway or VPN can share it. Device and browser labels come from the user agent.
+
+For the Vercel frontend and Render API:
+
+1. Set the same high-entropy `SUMA_PORTAL_PROXY_KEY` in both environments. The Render Blueprint can generate the value. Use a dedicated secret for each environment and put it in Vercel's server-side project settings. A `VITE_` prefix would expose it to the browser.
+2. Confirm the API destination in `frontend/vercel.json` points to the matching Render service, then redeploy both components. The external rewrite adds the secret to the upstream request. The API accepts a single Vercel edge address only when the secret matches. Exclude the proxy-key header from request logging.
+3. Sign in to staging from two known networks, such as the office and a phone hotspot. In the daily report, compare both addresses and times with the known public egress addresses. Each session should say **Vercel edge**. If it says **Connection peer**, the API observed the connecting host. Check the secret, rewrite and delivery of the Vercel IP header before relying on that address.
+4. Verify that a team lead can see a reporting employee's sign-ins and that an unrelated employee's details are absent. Verify separate sign-ins on two devices, a never-signed-in account, and an older session. Historical values retain their recorded addresses and show **Source unrecorded** where applicable.
+
+For a directly hosted API or a self-managed proxy, use the existing `SUMA_TRUSTED_PROXIES` setting for verified ingress CIDRs. Keep the proxy key unset when the Vercel rewrite is unused.
+
+**Hardware MAC follow-up.** An ordinary browser sign-in does not provide a network adapter's MAC. For managed devices, capture a verified device ID from the organization's identity provider at sign-in and use it to look up the adapter in MDM or RMM inventory. Record the inventory source, adapter and observation time. A user can own several devices, and each device can have multiple adapters. Leave unmanaged sessions unavailable and avoid matching assets by username or public IP alone.
+
 | Variable | Purpose | Default (dev) |
 |---|---|---|
 | `SUMA_DB_URL` / `SUMA_DB_USER` / `SUMA_DB_PASSWORD` | PostgreSQL application connection | `jdbc:postgresql://localhost:5432/suma`, `suma`, `suma` |

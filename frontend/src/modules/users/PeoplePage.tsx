@@ -3,6 +3,7 @@ import { Clock, KeyRound, Plus, Unlock, UsersRound } from 'lucide-react';
 import { motion } from 'motion/react';
 import { CardGrid, FilterBar, GridCard, IconTile, SearchField, SegmentedControl, gridItem, gridParent } from '@/components/layout';
 import { AvatarStack } from '@/components/viz';
+import { SignInDevice } from '@/components/SignInDevice';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -170,6 +171,7 @@ function Employees() {
                   {DAYS.map((d, i) => <span key={d} title={u.weeklyOffs.includes(i + 1) ? `${d}: weekly off` : d} className={`flex-1 rounded-md py-0.5 text-[10px] font-semibold ${u.weeklyOffs.includes(i + 1) ? 'bg-card text-muted-foreground' : 'bg-primary/10 text-primary'}`}>{d[0]}</span>)}
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">{u.shiftName ?? 'No shift'} · {u.lastLoginAt ? `seen ${relative(u.lastLoginAt)}` : 'never signed in'}</p>
+                {u.lastSignIn && <SignInDevice info={u.lastSignIn} />}
                 <div className="mt-auto flex justify-center pt-2"><Can permission="USER_WRITE">
                   <Button variant="ghost" size="sm" onClick={() => setEditing(u)}>Edit</Button>
                   <Button variant="ghost" size="icon" aria-label={`Reset password for ${u.fullName}`} onClick={() => setReset(u)}><KeyRound /></Button>
@@ -183,7 +185,7 @@ function Employees() {
       ) : (
         <Card className="pt-2">
           <Table>
-            <THead><TR><TH>Employee</TH><TH>Role</TH><TH>Shift</TH><TH>Weekly off</TH><TH>Last sign-in</TH><TH>Status</TH><TH /></TR></THead>
+            <THead><TR><TH>Employee</TH><TH>Role</TH><TH>Shift</TH><TH>Weekly off</TH><TH>Last sign-in</TH><TH>Sign-in IP and device</TH><TH>Status</TH><TH /></TR></THead>
             <TBody>
               {data.content.map((u) => (
                 <TR key={u.id}>
@@ -191,7 +193,8 @@ function Employees() {
                   <TD><Badge tone={u.role === 'ADMIN' ? 'navy' : 'blue'}>{titleCase(u.role)}</Badge><p className="mt-0.5 text-xs text-muted-foreground">{u.jobTitle}</p></TD>
                   <TD className="text-sm">{u.shiftName ?? '—'}</TD>
                   <TD className="text-xs">{u.weeklyOffs.map((d) => DAYS[d - 1]).join(', ') || '—'}</TD>
-                  <TD className="text-xs text-muted-foreground">{u.lastLoginAt ? <>{relative(u.lastLoginAt)}<br />{u.lastLoginIp}</> : 'Never'}</TD>
+                  <TD className="text-xs text-muted-foreground">{u.lastLoginAt ? relative(u.lastSignIn?.loginAt ?? u.lastLoginAt) : 'Never'}</TD>
+                  <TD>{u.lastSignIn ? <SignInDevice info={u.lastSignIn} /> : '—'}</TD>
                   <TD><Badge tone={u.status === 'ACTIVE' ? 'green' : u.status === 'LOCKED' ? 'red' : 'neutral'}>{titleCase(u.status)}</Badge></TD>
                   <TD className="text-right whitespace-nowrap">
                     <Can permission="USER_WRITE">
