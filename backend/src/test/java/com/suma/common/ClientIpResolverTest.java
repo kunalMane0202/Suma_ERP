@@ -89,7 +89,12 @@ class ClientIpResolverTest {
     @Test
     void classifiesUserAgents() {
         String chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36";
-        assertThat(UserAgentParser.browser(chrome)).isEqualTo("Chrome");
+        assertThat(UserAgentParser.browser(chrome)).isEqualTo("Chrome 120");
+        assertThat(UserAgentParser.browser(chrome + " Edg/125.0")).isEqualTo("Edge 125");
+        assertThat(UserAgentParser.browser("FxiOS/120.1 Mobile Safari/605")).isEqualTo("Firefox 120");
+        assertThat(UserAgentParser.browser("Version/18.1 Mobile Safari/605")).isEqualTo("Safari 18");
+        assertThat(UserAgentParser.device("Mozilla/5.0 (iPad; CPU OS 18_0) Mobile Safari/605")).isEqualTo("iPadOS (tablet)");
+        assertThat(UserAgentParser.device("Mozilla/5.0 (Linux; Android 10; K) Chrome/120 Safari/537")).isEqualTo("Android (tablet)");
         assertThat(UserAgentParser.device(chrome)).isEqualTo("Windows (desktop)");
         assertThat(UserAgentParser.browser(null)).isEqualTo("Unknown");
     }

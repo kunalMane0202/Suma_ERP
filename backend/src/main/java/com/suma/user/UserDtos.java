@@ -30,7 +30,8 @@ public final class UserDtos {
                                Instant createdAt, List<ProjectAllocation> projects, List<String> teams, Long openTickets,
                                SignIn lastSignIn) {}
 
-    public record SignIn(Instant loginAt, String loginIp, String loginIpSource, String device, String browser) {}
+    public record SignIn(Instant loginAt, String loginIp, String loginIpSource, String device, String browser,
+                         String browserProfileId, Instant lastActiveAt, Instant endedAt, String sessionStatus) {}
 
     public record UserSummary(UUID id, String employeeCode, String fullName, String role, String email) {}
 

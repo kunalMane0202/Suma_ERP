@@ -50,6 +50,8 @@ public class AttendanceSession {
     private String device;
     @Column(length = 60)
     private String browser;
+    @Column(name = "browser_profile_id", length = 20)
+    private String browserProfileId;
     @Column(name = "duration_seconds")
     private Long durationSeconds;
     @Column(name = "created_at", nullable = false, updatable = false)

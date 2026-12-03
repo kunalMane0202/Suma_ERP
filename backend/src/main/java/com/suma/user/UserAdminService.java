@@ -8,6 +8,7 @@ import com.suma.security.AuthUser;
 import com.suma.security.CurrentUser;
 import com.suma.security.SessionValidator;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -15,6 +16,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Clock;
 import java.time.ZoneId;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -30,11 +34,12 @@ public class UserAdminService {
     private final AccessScopeService scope;
     private final SessionValidator sessionValidator;
     private final NamedParameterJdbcTemplate jdbc;
+    private final Clock clock;
     private final com.suma.auth.AuthService auth;
 
     public UserAdminService(UserRepository users, RoleRepository roles, PermissionRepository permissions, ShiftRepository shifts,
                             PasswordEncoder encoder, AuditService audit, AccessScopeService scope,
-                            SessionValidator sessionValidator, NamedParameterJdbcTemplate jdbc,
+                            SessionValidator sessionValidator, NamedParameterJdbcTemplate jdbc, Clock clock,
                             @org.springframework.context.annotation.Lazy com.suma.auth.AuthService auth) {
         this.auth = auth;
         this.users = users;
@@ -46,6 +51,7 @@ public class UserAdminService {
         this.scope = scope;
         this.sessionValidator = sessionValidator;
         this.jdbc = jdbc;
+        this.clock = clock;
     }
 
     /**
@@ -95,17 +101,50 @@ public class UserAdminService {
         jdbc.query("""
                 select u.id, coalesce(s.created_at, u.last_login_at) as login_at,
                        case when s.id is null then u.last_login_ip else s.ip_address end as login_ip,
-                       a.login_ip_source, s.device, s.browser
+                       a.login_ip_source, s.device, s.browser, s.browser_profile_id, a.last_activity_at,
+                       s.ended_at, s.status, s.expires_at
                 from users u
-                left join lateral (select id, created_at, ip_address, device, browser from user_sessions
+                left join lateral (select id, created_at, ip_address, device, browser, browser_profile_id,
+                    ended_at, status, expires_at from user_sessions
                     where user_id = u.id order by created_at desc, id desc limit 1) s on true
                 left join attendance_sessions a on a.auth_session_id = s.id
                 where u.id in (:ids) and coalesce(s.created_at, u.last_login_at) is not null
                 """, new MapSqlParameterSource("ids", ids), rs -> {
-            result.put(rs.getObject("id", UUID.class), new UserDtos.SignIn(rs.getTimestamp("login_at").toInstant(),
-                    rs.getString("login_ip"), rs.getString("login_ip_source"), rs.getString("device"), rs.getString("browser")));
+            result.put(rs.getObject("id", UUID.class), signIn(rs));
         });
         return result;
+    }
+
+    private UserDtos.SignIn signIn(ResultSet rs) throws SQLException {
+        var lastActivity = rs.getTimestamp("last_activity_at");
+        var ended = rs.getTimestamp("ended_at");
+        var expires = rs.getTimestamp("expires_at");
+        String status = rs.getString("status");
+        if ("ACTIVE".equals(status) && expires != null && !expires.toInstant().isAfter(clock.instant())) status = "EXPIRED";
+        return new UserDtos.SignIn(rs.getTimestamp("login_at").toInstant(), rs.getString("login_ip"),
+                rs.getString("login_ip_source"), rs.getString("device"), rs.getString("browser"),
+                rs.getString("browser_profile_id"), lastActivity == null ? null : lastActivity.toInstant(),
+                ended == null ? null : ended.toInstant(), status);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<UserDtos.SignIn> accessHistory(UUID userId, int page) {
+        var me = CurrentUser.get();
+        var visible = visibleUserIds(me);
+        if ((visible != null && !visible.contains(userId)) || !scope.canViewAttendanceOf(me, userId)
+                || !users.existsById(userId)) throw ApiException.notFound("User");
+        if (page < 0) throw ApiException.badRequest("Page must be zero or greater");
+        var paging = PageRequest.of(page, 10);
+        var params = new MapSqlParameterSource("user", userId).addValue("limit", paging.getPageSize())
+                .addValue("offset", paging.getOffset());
+        long total = jdbc.queryForObject("select count(*) from user_sessions where user_id = :user", params, Long.class);
+        var rows = jdbc.query("""
+                select s.created_at as login_at, s.ip_address as login_ip, a.login_ip_source, s.device, s.browser,
+                       s.browser_profile_id, a.last_activity_at, s.ended_at, s.status, s.expires_at
+                from user_sessions s left join attendance_sessions a on a.auth_session_id = s.id
+                where s.user_id = :user order by s.created_at desc, s.id desc limit :limit offset :offset
+                """, params, (rs, row) -> signIn(rs));
+        return PageResponse.of(new PageImpl<>(rows, paging, total));
     }
 
     @Transactional(readOnly = true)

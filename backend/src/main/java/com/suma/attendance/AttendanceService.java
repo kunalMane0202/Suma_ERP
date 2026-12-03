@@ -86,6 +86,7 @@ public class AttendanceService implements SessionLifecycleListener {
         s.setUserAgent(ci.userAgent());
         s.setDevice(ci.device());
         s.setBrowser(ci.browser());
+        s.setBrowserProfileId(authSession.getBrowserProfileId());
         try {
             sessions.saveAndFlush(s);
         } catch (DataIntegrityViolationException e) {

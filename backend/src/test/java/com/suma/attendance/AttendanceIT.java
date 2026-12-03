@@ -168,7 +168,8 @@ class AttendanceIT extends IntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rows[0].day.sessions[0].loginIp").value("198.51.100.42"))
                 .andExpect(jsonPath("$.rows[0].day.sessions[0].loginIpSource").value("CONNECTION_PEER"))
-                .andExpect(jsonPath("$.rows[0].day.sessions[0].browser").value("Chrome"));
+                .andExpect(jsonPath("$.rows[0].day.sessions[0].browser").value("Chrome 120"))
+                .andExpect(jsonPath("$.rows[0].day.sessions[0].browserProfileId").isString());
         mvc.perform(auth(get("/api/v1/attendance/reports/daily"), viewer).param("date", date)
                 .param("userId", other.getId().toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.rows").isEmpty());
@@ -177,6 +178,12 @@ class AttendanceIT extends IntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].lastSignIn.loginIp").value("198.51.100.42"))
                 .andExpect(jsonPath("$.content[0].lastSignIn.device").value("Windows (desktop)"));
+        mvc.perform(auth(get("/api/v1/users/{id}/access-history", member.getId()), admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].browser").value("Chrome 120"))
+                .andExpect(jsonPath("$.content[0].lastActiveAt").isString());
+        mvc.perform(auth(get("/api/v1/users/{id}/access-history", other.getId()), viewer))
+                .andExpect(status().is4xxClientError());
     }
 
     @Test

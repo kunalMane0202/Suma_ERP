@@ -18,7 +18,7 @@ public final class AttendanceCalculator {
 
     public record SessionLine(UUID id, Instant loginAt, Instant logoutAt, long durationSeconds, String status,
                               String logoutSource, String loginIp, boolean ongoing, String loginIpSource,
-                              String device, String browser) {}
+                              String device, String browser, String browserProfileId) {}
 
     public record BreakLine(UUID id, String category, Instant startedAt, Instant endedAt, long durationSeconds,
                             boolean exceeded, String status, boolean ongoing) {}
@@ -47,7 +47,7 @@ public final class AttendanceCalculator {
             if (end.isBefore(s.getLoginAt())) end = s.getLoginAt();
             long dur = Duration.between(s.getLoginAt(), end).toSeconds();
             sLines.add(new SessionLine(s.getId(), s.getLoginAt(), s.getLogoutAt(), dur, s.getStatus(), s.getLogoutSource(),
-                    s.getLoginIp(), ongoing, s.getLoginIpSource(), s.getDevice(), s.getBrowser()));
+                    s.getLoginIp(), ongoing, s.getLoginIpSource(), s.getDevice(), s.getBrowser(), s.getBrowserProfileId()));
             intervals.add(new long[]{s.getLoginAt().getEpochSecond(), end.getEpochSecond()});
             if (first == null || s.getLoginAt().isBefore(first)) first = s.getLoginAt();
             if (s.getLogoutAt() != null && (last == null || s.getLogoutAt().isAfter(last))) last = s.getLogoutAt();

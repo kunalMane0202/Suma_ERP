@@ -46,6 +46,15 @@ For the Vercel frontend and Render API:
 
 For a directly hosted API or a self-managed proxy, use the existing `SUMA_TRUSTED_PROXIES` setting for verified ingress CIDRs. Keep the proxy key unset when the Vercel rewrite is unused.
 
+### Verify browser recognition in staging
+
+Apply Flyway V12 and use the HTTPS portal with `SUMA_COOKIE_SECURE=true`. Each successful login sets or renews a host-only, HttpOnly browser cookie for one year. Reports use a separate label for each employee and browser profile. The OS, device type and browser major version come from the browser's reported user agent. Older sessions can have a browser family only and an unrecorded profile.
+
+1. Sign in, log out and sign in again with the same employee and browser. In **People & teams → Employees → Access history**, verify two sign-ins with the same browser profile ID.
+2. Sign in as that employee in another browser profile on the same Wi-Fi. Verify the same sign-in IP and a different profile ID. Switching networks in the original profile should retain its ID. Clearing the portal cookie creates a new ID on the next login.
+3. Check the matching sessions in the daily and monthly attendance reports. In People & teams, verify the last-active time changes after interaction and logout appears on the corresponding history row. Activity reflects only this portal. The list and history refresh every minute.
+4. Compare a reporting manager's view with an unrelated employee's account. Access history follows the same employee and attendance scope as the latest sign-in details.
+
 **Hardware MAC follow-up.** An ordinary browser sign-in does not provide a network adapter's MAC. For managed devices, capture a verified device ID from the organization's identity provider at sign-in and use it to look up the adapter in MDM or RMM inventory. Record the inventory source, adapter and observation time. A user can own several devices, and each device can have multiple adapters. Leave unmanaged sessions unavailable and avoid matching assets by username or public IP alone.
 
 | Variable | Purpose | Default (dev) |

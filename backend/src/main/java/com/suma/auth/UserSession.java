@@ -33,6 +33,8 @@ public class UserSession {
     private String device;
     @Column(length = 60)
     private String browser;
+    @Column(name = "browser_profile_id", length = 20)
+    private String browserProfileId;
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
     @Column(name = "last_seen_at", nullable = false)
