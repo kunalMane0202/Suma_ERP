@@ -1,13 +1,23 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [
+  "routes": [
     {
-      "source": "/api/:path*",
-      "destination": "https://suma-erp-api-km.onrender.com/api/:path*"
+      "src": "/api/(.*)",
+      "dest": "https://suma-erp-api-km.onrender.com/api/$1",
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": { "key": "x-suma-proxy-key" },
+          "args": "$SUMA_PORTAL_PROXY_KEY",
+          "env": ["SUMA_PORTAL_PROXY_KEY"]
+        }
+      ]
     },
+    { "handle": "filesystem" },
     {
-      "source": "/(.*)",
-      "destination": "/index.html"
+      "src": "/(.*)",
+      "dest": "/index.html"
     }
   ]
 }

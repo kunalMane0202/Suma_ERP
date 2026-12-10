@@ -42,12 +42,16 @@ public class AttendanceSession {
     private Instant lastActivityAt;
     @Column(name = "login_ip", length = 45)
     private String loginIp;
+    @Column(name = "login_ip_source", length = 24)
+    private String loginIpSource;
     @Column(name = "user_agent", length = 500)
     private String userAgent;
     @Column(length = 60)
     private String device;
     @Column(length = 60)
     private String browser;
+    @Column(name = "browser_profile_id", length = 20)
+    private String browserProfileId;
     @Column(name = "duration_seconds")
     private Long durationSeconds;
     @Column(name = "created_at", nullable = false, updatable = false)

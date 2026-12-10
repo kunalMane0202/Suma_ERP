@@ -1,3 +1,5 @@
+import type { SignInDetails } from './api';
+
 export type AttendanceState = 'WORKING' | 'ON_BREAK' | 'IDLE' | 'AWAY' | 'OFFLINE';
 
 export interface BreakDto {
@@ -33,7 +35,10 @@ export interface AttendanceDashboard {
   loginsByHour: { hour: number; logins: number; breaks: number }[];
 }
 
-export interface SessionLine { id: string; loginAt: string; logoutAt?: string; durationSeconds: number; status: string; logoutSource?: string; loginIp?: string; ongoing: boolean }
+export interface SessionLine extends SignInDetails {
+  id: string; loginAt: string; logoutAt?: string; durationSeconds: number; status: string; logoutSource?: string;
+  ongoing: boolean;
+}
 export interface BreakLine { id: string; category: string; startedAt: string; endedAt?: string; durationSeconds: number; exceeded: boolean; status: string; ongoing: boolean }
 export interface IdleLine { id: string; startedAt: string; endedAt?: string; durationSeconds: number; status: string; response?: string }
 export interface DayResult {

@@ -64,10 +64,26 @@ export interface Team {
   openTickets: number; resolvedLast30Days: number;
 }
 
+export interface SignInDetails {
+  loginIp?: string | null;
+  loginIpSource?: string | null;
+  device?: string | null;
+  browser?: string | null;
+  browserProfileId?: string | null;
+}
+
+export interface UserSignIn extends SignInDetails {
+  loginAt: string;
+  lastActiveAt?: string | null;
+  endedAt?: string | null;
+  sessionStatus?: string | null;
+}
+
 export interface UserRow {
   id: string; employeeCode: string; username: string; email: string; fullName: string; phone?: string; jobTitle?: string; role: Role;
   shiftId?: string; shiftName?: string; weeklyOffs: number[]; timezone?: string; maxOpenTickets?: number; status: string;
   lastLoginAt?: string; lastLoginIp?: string; createdAt: string;
+  lastSignIn?: UserSignIn | null;
   projects: { projectId: string; projectCode: string; projectName: string; designation: string; allocationPercent: number; primary: boolean }[];
   teams: string[]; openTickets?: number;
 }

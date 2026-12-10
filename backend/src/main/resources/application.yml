@@ -80,6 +80,7 @@ suma:
   cookie-secure: ${SUMA_COOKIE_SECURE:false}
   cors-origins: ${SUMA_CORS_ORIGINS:http://localhost:5173,http://localhost:4173}
   trusted-proxies: ${SUMA_TRUSTED_PROXIES:}
+  portal-proxy-key: ${SUMA_PORTAL_PROXY_KEY:}
   encryption-key: ${SUMA_ENCRYPTION_KEY:ZGV2LW9ubHktZW5jcnlwdGlvbi1rZXktMzJieXRlcyE=}
   uploads-dir: ${SUMA_UPLOADS_DIR:./uploads}
   mail-from: ${SUMA_MAIL_FROM:suma-noreply@localhost}

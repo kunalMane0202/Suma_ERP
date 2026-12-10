@@ -24,6 +24,7 @@ import java.time.Duration;
 @Tag(name = "Authentication")
 public class AuthController {
     static final String REFRESH_COOKIE = "suma_rt";
+    static final String PROFILE_COOKIE = "suma_browser";
     private static final String COOKIE_PATH = "/api/v1/auth";
     private final AuthService auth;
     private final ClientIpResolver ipResolver;
@@ -44,9 +45,13 @@ public class AuthController {
 
     @PostMapping("/login")
     @Operation(summary = "Authenticate with username/email and password", description = "Returns an access token; the refresh token is set as an HttpOnly cookie. Every attempt is recorded with source IP.")
-    public ResponseEntity<AuthDtos.TokenResponse> login(@Valid @RequestBody AuthDtos.LoginRequest req, HttpServletRequest http) {
-        AuthService.LoginResult r = auth.login(req, ipResolver.clientInfo(http));
-        return withCookie(r);
+    public ResponseEntity<AuthDtos.TokenResponse> login(@Valid @RequestBody AuthDtos.LoginRequest req, HttpServletRequest http,
+                @CookieValue(name = PROFILE_COOKIE, required = false) String previousProfile) {
+        String profile = BrowserProfile.token(previousProfile);
+        AuthService.LoginResult r = auth.login(req, ipResolver.clientInfo(http), profile);
+        ResponseCookie browserCookie = ResponseCookie.from(PROFILE_COOKIE, profile).httpOnly(true).secure(secureCookie)
+                .sameSite("Strict").path(COOKIE_PATH + "/login").maxAge(Duration.ofDays(365)).build();
+        return withCookie(r, browserCookie);
     }
 
     @PostMapping("/refresh")
@@ -96,11 +101,12 @@ public class AuthController {
         return ResponseEntity.noContent().build();
     }
 
-    private ResponseEntity<AuthDtos.TokenResponse> withCookie(AuthService.LoginResult r) {
-        return ResponseEntity.ok()
+    private ResponseEntity<AuthDtos.TokenResponse> withCookie(AuthService.LoginResult r, ResponseCookie... extraCookies) {
+        var response = ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, cookie(r.refreshToken(), r.refreshTtl()).toString())
-                .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(new AuthDtos.TokenResponse(r.accessToken(), accessTtlSeconds, r.me()));
+                .header(HttpHeaders.CACHE_CONTROL, "no-store");
+        for (var extra : extraCookies) response.header(HttpHeaders.SET_COOKIE, extra.toString());
+        return response.body(new AuthDtos.TokenResponse(r.accessToken(), accessTtlSeconds, r.me()));
     }
 
     private ResponseCookie cookie(String value, Duration maxAge) {

@@ -85,7 +85,7 @@ public class AuthService {
     public record LoginResult(String accessToken, String refreshToken, Duration refreshTtl, AuthDtos.MeResponse me) {}
 
     @Transactional(noRollbackFor = ApiException.class)
-    public LoginResult login(AuthDtos.LoginRequest req, ClientInfo ci) {
+    public LoginResult login(AuthDtos.LoginRequest req, ClientInfo ci, String profileToken) {
         String username = req.username().trim();
         if (!rateLimiter.tryAcquire("login:" + ci.ip())) {
             loginActivity.recordFailure(username, null, "RATE_LIMITED", ci);
@@ -141,6 +141,7 @@ public class AuthService {
         s.setUserAgent(ci.userAgent());
         s.setDevice(ci.device());
         s.setBrowser(ci.browser());
+        s.setBrowserProfileId(BrowserProfile.reportingId(user.getId(), profileToken));
         s.setCreatedAt(now);
         s.setLastSeenAt(now);
         s.setExpiresAt(now.plus(refreshTtl));

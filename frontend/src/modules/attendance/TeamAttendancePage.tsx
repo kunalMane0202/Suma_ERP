@@ -16,6 +16,8 @@ import { Dialog } from '@/components/ui/dialog';
 import { Table, TBody, TD, TH, THead, TR } from '@/components/ui/table';
 import { TableSkeleton } from '@/components/ui/skeleton';
 import { Avatar, Can, EmptyState, ErrorState, PageHeader, Pagination, Stat } from '@/components/common';
+import { SignInDevice } from '@/components/SignInDevice';
+import type { SessionLine } from '@/types/attendance';
 import { ShiftTimeline, TimelineLegend } from '@/components/ShiftTimeline';
 import { useApi } from '@/hooks/useApi';
 import { useLookups } from '@/hooks/useLookups';
@@ -198,6 +200,26 @@ function ExportButtons({ params }: { params: Record<string, unknown> }) {
   );
 }
 
+function SessionDevices({ sessions, timezone }: { sessions: SessionLine[]; timezone: string }) {
+  const [open, setOpen] = useState(false);
+  if (!sessions.length) return <span className="text-muted-foreground">—</span>;
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer whitespace-nowrap text-xs font-medium">
+        {sessions.length} {sessions.length === 1 ? 'sign-in' : 'sign-ins'}
+      </summary>
+      {open && <ul className="mt-2 space-y-3">
+        {sessions.map((session) => (
+          <li key={session.id}>
+            <p className="text-xs font-medium">{dateTime(session.loginAt, timezone)}</p>
+            <SignInDevice info={session} />
+          </li>
+        ))}
+      </ul>}
+    </details>
+  );
+}
+
 function DailyTab() {
   const [day, setDay] = useState(isoDate(new Date()));
   const [f, setF] = useState<Record<string, string | undefined>>({});
@@ -219,18 +241,21 @@ function DailyTab() {
         <ExportButtons params={{ type: 'daily', date: day, ...clean(f) }} />
       </CardHeader>
       <CardContent className="px-0">
-        <div className="px-5 pb-3"><TimelineLegend /></div>
+        <div className="space-y-2 px-5 pb-3"><TimelineLegend />
+          <p className="text-xs text-muted-foreground">Sign-in details show the address recorded at login and the browser-reported device. Hardware MAC addresses are unavailable from browser sign-ins.</p>
+        </div>
         {error && <div className="px-5"><ErrorState message={error} onRetry={reload} /></div>}
         {loading && !data ? <TableSkeleton /> : data && (
           <>
             <Table>
-              <THead><TR><TH>Employee</TH><TH>Sign-in</TH><TH>Sign-out</TH><TH className="min-w-[260px]">Day</TH><TH>Session</TH><TH>Breaks</TH><TH>Idle</TH><TH>Exceptions</TH></TR></THead>
+              <THead><TR><TH>Employee</TH><TH>Sign-in</TH><TH>Sign-out</TH><TH>Sign-in IP and device</TH><TH className="min-w-[260px]">Day</TH><TH>Session</TH><TH>Breaks</TH><TH>Idle</TH><TH>Exceptions</TH></TR></THead>
               <TBody>
                 {data.rows.map(({ employee: e, day: d }) => (
                   <TR key={e.userId}>
                     <TD><div className="flex items-center gap-3"><Avatar name={e.fullName} className="h-8 w-8 text-[10px]" /><div><p className="font-semibold">{e.fullName}</p><p className="text-xs text-muted-foreground">{e.employeeCode}{e.projectName ? ` · ${e.projectName}` : ''}{e.teamName ? ` · ${e.teamName}` : ''}</p></div></div></TD>
                     <TD className="num">{time(d.firstLoginAt, data.timezone)}</TD>
                     <TD className="num">{d.sessions.some((s) => s.ongoing) ? <Badge tone="green">Active</Badge> : time(d.lastLogoutAt, data.timezone)}</TD>
+                    <TD><SessionDevices sessions={d.sessions} timezone={data.timezone} /></TD>
                     <TD>{d.present ? <ShiftTimeline compact data={{ date: d.date, timezone: data.timezone, sessions: d.sessions, breaks: d.breaks, idles: d.idles }} /> : <span className="text-xs text-muted-foreground">{d.weeklyOff ? 'Weekly off' : 'No sign-in'}</span>}</TD>
                     <TD className="num">{duration(d.sessionSeconds)}</TD>
                     <TD className="num">{d.breakCount} · {duration(d.breakSeconds)}</TD>
@@ -292,11 +317,12 @@ function MonthlyTab() {
         {loading && !data ? <TableSkeleton /> : data && (
           <>
             <Table>
-              <THead><TR><TH>Employee</TH><TH className="text-right">Days present</TH><TH className="text-right">Session time</TH><TH className="text-right">Breaks</TH><TH className="text-right">Break time</TH><TH className="text-right">Avg break</TH><TH className="text-right">Over limit</TH><TH className="text-right">Idle events</TH><TH className="text-right">Missing logout</TH><TH className="text-right">No sign-in</TH><TH className="text-right">Exceptions</TH></TR></THead>
+              <THead><TR><TH>Employee</TH><TH>Sign-in IP and device</TH><TH className="text-right">Days present</TH><TH className="text-right">Session time</TH><TH className="text-right">Breaks</TH><TH className="text-right">Break time</TH><TH className="text-right">Avg break</TH><TH className="text-right">Over limit</TH><TH className="text-right">Idle events</TH><TH className="text-right">Missing logout</TH><TH className="text-right">No sign-in</TH><TH className="text-right">Exceptions</TH></TR></THead>
               <TBody>
                 {data.employees.map((x) => (
                   <TR key={x.employee.userId}>
                     <TD><div className="flex items-center gap-3"><Avatar name={x.employee.fullName} className="h-8 w-8 text-[10px]" /><div><p className="font-semibold">{x.employee.fullName}</p><p className="text-xs text-muted-foreground">{x.employee.employeeCode}{x.employee.projectName ? ` · ${x.employee.projectName}` : ''}</p></div></div></TD>
+                    <TD><SessionDevices sessions={x.days.flatMap((day) => day.sessions)} timezone={data.timezone} /></TD>
                     <TD className="num text-right"><div className="flex items-center justify-end gap-2"><div className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-muted sm:block"><div className="h-full rounded-full bg-brand" style={{ width: `${(x.daysPresent / maxDays) * 100}%` }} /></div>{x.daysPresent}</div></TD><TD className="num text-right">{duration(x.sessionSeconds)}</TD><TD className="num text-right">{x.breakCount}</TD>
                     <TD className="num text-right">{duration(x.breakSeconds)}</TD><TD className="num text-right">{duration(x.averageBreakSeconds)}</TD>
                     <TD className={`num text-right ${x.exceededBreakCount ? 'text-breach' : ''}`}>{x.exceededBreakCount}</TD>

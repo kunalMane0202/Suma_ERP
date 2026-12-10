@@ -149,6 +149,44 @@ class AttendanceIT extends IntegrationTest {
     }
 
     @Test
+    void reportingLeadSeesMemberSignInButNotAnotherProjectsDevice() throws Exception {
+        User lead = createUser("TEAM_LEADER");
+        User member = createUser("L1");
+        User other = createUser("L1");
+        var project = projectWithMember(member, null, false);
+        jdbc.update("update projects set team_leader_id = ? where id = ?", lead.getId(), project);
+        login(other.getUsername(), PASSWORD, "203.0.113.88");
+        mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(java.util.Map.of("username", member.getUsername(), "password", PASSWORD)))
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0) Chrome/120.0")
+                .with(req -> { req.setRemoteAddr("198.51.100.42"); return req; }))
+                .andExpect(status().isOk());
+        Session viewer = login(lead.getUsername());
+        var date = jdbc.queryForObject("select work_date::text from attendance_sessions where user_id = ?", String.class, member.getId());
+        mvc.perform(auth(get("/api/v1/attendance/reports/daily"), viewer).param("date", date)
+                .param("userId", member.getId().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rows[0].day.sessions[0].loginIp").value("198.51.100.42"))
+                .andExpect(jsonPath("$.rows[0].day.sessions[0].loginIpSource").value("CONNECTION_PEER"))
+                .andExpect(jsonPath("$.rows[0].day.sessions[0].browser").value("Chrome 120"))
+                .andExpect(jsonPath("$.rows[0].day.sessions[0].browserProfileId").isString());
+        mvc.perform(auth(get("/api/v1/attendance/reports/daily"), viewer).param("date", date)
+                .param("userId", other.getId().toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rows").isEmpty());
+        var admin = login(createUser("ADMIN").getUsername());
+        mvc.perform(auth(get("/api/v1/users"), admin).param("q", member.getUsername()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].lastSignIn.loginIp").value("198.51.100.42"))
+                .andExpect(jsonPath("$.content[0].lastSignIn.device").value("Windows (desktop)"));
+        mvc.perform(auth(get("/api/v1/users/{id}/access-history", member.getId()), admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].browser").value("Chrome 120"))
+                .andExpect(jsonPath("$.content[0].lastActiveAt").isString());
+        mvc.perform(auth(get("/api/v1/users/{id}/access-history", other.getId()), viewer))
+                .andExpect(status().is4xxClientError());
+    }
+
+    @Test
     void dailyAndMonthlyReportsAndExports() throws Exception {
         User admin = createUser("ADMIN");
         User emp = createUser("L1");

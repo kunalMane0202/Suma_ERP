@@ -30,6 +30,31 @@ class AuthSecurityIT extends IntegrationTest {
     }
 
     @Test
+    void browserProfileSurvivesLogoutAndSeparatesProfilesOnTheSameIp() throws Exception {
+        User u = createUser("L1");
+        String credentials = mapper.writeValueAsString(Map.of("username", u.getUsername(), "password", PASSWORD));
+        var first = mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content(credentials))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        Cookie profile = first.getCookie(AuthController.PROFILE_COOKIE);
+        assertThat(profile).isNotNull();
+        assertThat(profile.isHttpOnly()).isTrue();
+        assertThat(profile.getMaxAge()).isPositive();
+        assertThat(profile.getPath()).isEqualTo("/api/v1/auth/login");
+        String stored = jdbc.queryForObject("select browser_profile_id from user_sessions where user_id = ?", String.class, u.getId());
+        assertThat(stored).matches("[0-9a-f]{20}").isNotEqualTo(profile.getValue());
+        mvc.perform(post("/api/v1/auth/logout").cookie(first.getCookie(AuthController.REFRESH_COOKIE)))
+                .andExpect(status().isNoContent()).andExpect(cookie().doesNotExist(AuthController.PROFILE_COOKIE));
+        mvc.perform(post("/api/v1/auth/login").cookie(profile).contentType(MediaType.APPLICATION_JSON).content(credentials))
+                .andExpect(status().isOk()).andExpect(cookie().value(AuthController.PROFILE_COOKIE, profile.getValue()));
+        mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content(credentials))
+                .andExpect(status().isOk());
+        var ids = jdbc.queryForList("select browser_profile_id from attendance_sessions where user_id = ?", String.class, u.getId());
+        assertThat(ids).hasSize(3).doesNotContainNull();
+        assertThat(ids.stream().filter(stored::equals).count()).isEqualTo(2L);
+        assertThat(ids.stream().distinct().count()).isEqualTo(2L);
+    }
+
+    @Test
     void failedAndUnknownUserAttemptsAreLoggedWithIpWithoutPasswords() throws Exception {
         User u = createUser("L2");
         mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)

@@ -46,6 +46,12 @@ public class UserController {
         return service.get(id);
     }
 
+    @GetMapping("/users/{id}/access-history")
+    @PreAuthorize("hasAuthority('USER_READ')")
+    public PageResponse<UserDtos.SignIn> accessHistory(@PathVariable UUID id, @RequestParam(defaultValue = "0") int page) {
+        return service.accessHistory(id, page);
+    }
+
     @PostMapping("/users")
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('USER_WRITE')")

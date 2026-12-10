@@ -3,6 +3,7 @@ import { Clock, KeyRound, Plus, Unlock, UsersRound } from 'lucide-react';
 import { motion } from 'motion/react';
 import { CardGrid, FilterBar, GridCard, IconTile, SearchField, SegmentedControl, gridItem, gridParent } from '@/components/layout';
 import { AvatarStack } from '@/components/viz';
+import { BrowserDetails, SignInDevice, SignInIp } from '@/components/SignInDevice';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -21,8 +22,8 @@ import { useApi } from '@/hooks/useApi';
 import { invalidateLookups, useLookups } from '@/hooks/useLookups';
 import { useAuth } from '@/contexts/AuthContext';
 import { api, errorMessage } from '@/services/api';
-import { relative, titleCase } from '@/utils/format';
-import type { Page, Shift, Team, UserRow } from '@/types/api';
+import { dateTime, relative, titleCase } from '@/utils/format';
+import type { Page, Shift, Team, UserRow, UserSignIn } from '@/types/api';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -133,11 +134,44 @@ function AccountRequests() {
   );
 }
 
+function SessionActivity({ session }: { session: UserSignIn }) {
+  let label = session.sessionStatus ? titleCase(session.sessionStatus) : 'Status unrecorded';
+  if (session.sessionStatus === 'TERMINATED') label = 'Revoked';
+  if (session.sessionStatus === 'ACTIVE' && session.lastActiveAt) {
+    const minutes = (Date.now() - Date.parse(session.lastActiveAt)) / 60_000;
+    label = minutes <= 2 ? 'Online' : minutes <= 5 ? 'Idle' : 'Inactive';
+  }
+  return <div className="text-xs"><p>{label}</p>
+    {session.lastActiveAt && <p className="text-muted-foreground" title={dateTime(session.lastActiveAt)}>Last active {relative(session.lastActiveAt)}</p>}
+  </div>;
+}
+
+function AccessHistory({ user, onClose }: { user: UserRow; onClose: () => void }) {
+  const [page, setPage] = useState(0);
+  const { data, loading, error, reload } = useApi<Page<UserSignIn>>(`/users/${user.id}/access-history`, { page }, { interval: 60_000 });
+  return <Dialog open onOpenChange={(open) => !open && onClose()} title={`Access history · ${user.fullName}`}
+    description="Each row is a successful sign-in. Activity reflects interaction inside the portal." className="max-w-4xl">
+    {error ? <ErrorState message={error} onRetry={reload} /> : loading || !data ? <TableSkeleton /> :
+      data.content.length === 0 ? <EmptyState title="No recorded sessions" /> : <>
+        <Table>
+          <THead><TR><TH>Signed in</TH><TH>Sign-in IP</TH><TH>Device / Browser</TH><TH>Activity</TH><TH>Ended</TH></TR></THead>
+          <TBody>{data.content.map((s, i) => <TR key={`${s.loginAt}-${i}`}>
+            <TD className="text-xs">{dateTime(s.loginAt)}</TD><TD><SignInIp info={s} /></TD>
+            <TD><BrowserDetails info={s} /></TD><TD><SessionActivity session={s} /></TD>
+            <TD className="text-xs">{dateTime(s.endedAt)}</TD>
+          </TR>)}</TBody>
+        </Table>
+        <Pagination page={data.page} totalPages={data.totalPages} total={data.totalElements} onPage={setPage} />
+      </>}
+  </Dialog>;
+}
+
 function Employees() {
   const [q, setQ] = useState('');
   const [role, setRole] = useState('');
   const [page, setPage] = useState(0);
-  const { data, error, loading, reload } = useApi<Page<UserRow>>('/users', { q: q || undefined, role: role || undefined, page, size: 25 });
+  const { data, error, loading, reload } = useApi<Page<UserRow>>('/users', { q: q || undefined, role: role || undefined, page, size: 25 }, { interval: 60_000 });
+  const [history, setHistory] = useState<UserRow | null>(null);
   const [editing, setEditing] = useState<UserRow | null | undefined>(undefined);
   const [reset, setReset] = useState<UserRow | null>(null);
   const [pw, setPw] = useState('');
@@ -170,6 +204,11 @@ function Employees() {
                   {DAYS.map((d, i) => <span key={d} title={u.weeklyOffs.includes(i + 1) ? `${d}: weekly off` : d} className={`flex-1 rounded-md py-0.5 text-[10px] font-semibold ${u.weeklyOffs.includes(i + 1) ? 'bg-card text-muted-foreground' : 'bg-primary/10 text-primary'}`}>{d[0]}</span>)}
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">{u.shiftName ?? 'No shift'} · {u.lastLoginAt ? `seen ${relative(u.lastLoginAt)}` : 'never signed in'}</p>
+                {u.lastSignIn && <>
+                  <SignInDevice info={u.lastSignIn} />
+                  <SessionActivity session={u.lastSignIn} />
+                  <Button variant="ghost" size="sm" onClick={() => setHistory(u)}>Access history</Button>
+                </>}
                 <div className="mt-auto flex justify-center pt-2"><Can permission="USER_WRITE">
                   <Button variant="ghost" size="sm" onClick={() => setEditing(u)}>Edit</Button>
                   <Button variant="ghost" size="icon" aria-label={`Reset password for ${u.fullName}`} onClick={() => setReset(u)}><KeyRound /></Button>
@@ -183,7 +222,7 @@ function Employees() {
       ) : (
         <Card className="pt-2">
           <Table>
-            <THead><TR><TH>Employee</TH><TH>Role</TH><TH>Shift</TH><TH>Weekly off</TH><TH>Last sign-in</TH><TH>Status</TH><TH /></TR></THead>
+            <THead><TR><TH>Employee</TH><TH>Role</TH><TH>Shift</TH><TH>Weekly off</TH><TH>Last sign-in</TH><TH>Sign-in IP</TH><TH>Device / Browser</TH><TH>Latest session</TH><TH>Account status</TH><TH /></TR></THead>
             <TBody>
               {data.content.map((u) => (
                 <TR key={u.id}>
@@ -191,7 +230,11 @@ function Employees() {
                   <TD><Badge tone={u.role === 'ADMIN' ? 'navy' : 'blue'}>{titleCase(u.role)}</Badge><p className="mt-0.5 text-xs text-muted-foreground">{u.jobTitle}</p></TD>
                   <TD className="text-sm">{u.shiftName ?? '—'}</TD>
                   <TD className="text-xs">{u.weeklyOffs.map((d) => DAYS[d - 1]).join(', ') || '—'}</TD>
-                  <TD className="text-xs text-muted-foreground">{u.lastLoginAt ? <>{relative(u.lastLoginAt)}<br />{u.lastLoginIp}</> : 'Never'}</TD>
+                  <TD className="text-xs text-muted-foreground">{u.lastLoginAt ? relative(u.lastSignIn?.loginAt ?? u.lastLoginAt) : 'Never'}</TD>
+                  <TD>{u.lastSignIn ? <SignInIp info={u.lastSignIn} /> : '—'}</TD>
+                  <TD>{u.lastSignIn ? <BrowserDetails info={u.lastSignIn} /> : '—'}</TD>
+                  <TD>{u.lastSignIn && <><SessionActivity session={u.lastSignIn} />
+                    <Button variant="ghost" size="sm" onClick={() => setHistory(u)}>Access history</Button></>}</TD>
                   <TD><Badge tone={u.status === 'ACTIVE' ? 'green' : u.status === 'LOCKED' ? 'red' : 'neutral'}>{titleCase(u.status)}</Badge></TD>
                   <TD className="text-right whitespace-nowrap">
                     <Can permission="USER_WRITE">
@@ -207,6 +250,7 @@ function Employees() {
           <Pagination page={data.page} totalPages={data.totalPages} total={data.totalElements} onPage={setPage} />
         </Card>
       ))}
+      {history && <AccessHistory key={history.id} user={history} onClose={() => setHistory(null)} />}
       {editing !== undefined && <UserDialog user={editing} onClose={(c) => { setEditing(undefined); if (c) { invalidateLookups(); reload(); } }} />}
       <Dialog open={!!reset} onOpenChange={(o) => !o && setReset(null)} title={`Reset password for ${reset?.fullName ?? ''}`} description="At least 10 characters with upper and lower case letters and a digit."
         footer={<><Button variant="outline" onClick={() => setReset(null)}>Cancel</Button><Button disabled={pw.length < 10} onClick={doReset}>Reset password</Button></>}>
