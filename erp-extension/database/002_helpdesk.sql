@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS erp_help_faq (id BIGSERIAL PRIMARY KEY, question VARCHAR(300) NOT NULL, answer TEXT NOT NULL, published BOOLEAN NOT NULL DEFAULT FALSE);
+CREATE TABLE IF NOT EXISTS erp_help_request (id BIGSERIAL PRIMARY KEY, owner_name TEXT NOT NULL, subject VARCHAR(200) NOT NULL, description TEXT NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'OPEN' CHECK(status IN ('OPEN','IN_PROGRESS','RESOLVED','CLOSED')), created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS erp_help_audit (id BIGSERIAL PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, target_id BIGINT, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+INSERT INTO erp_help_faq(question,answer,published) SELECT 'How do I report a portal issue?','Open Help & Support, enter a subject and description, then submit a support request.',true WHERE NOT EXISTS (SELECT 1 FROM erp_help_faq WHERE question='How do I report a portal issue?');
