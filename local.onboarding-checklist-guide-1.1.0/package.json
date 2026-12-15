@@ -1,0 +1,30 @@
+{
+  "name": "onboarding-checklist-guide",
+  "displayName": "Onboarding Checklist Guide",
+  "description": "Guide, phase prompts and requirement tracker for the Employee Onboarding checklist.",
+  "version": "1.1.0",
+  "publisher": "local",
+  "engines": { "vscode": "^1.74.0" },
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": { "activitybar": [ { "id": "onbGuide", "title": "Onboarding Guide", "icon": "media/icon.svg" } ] },
+    "views": { "onbGuide": [ { "id": "onbRequirements", "name": "Requirements Tracker" } ] },
+    "commands": [
+      { "command": "onb.openGuide", "title": "Onboarding: Open Step-by-Step Guide" },
+      { "command": "onb.copyPhasePrompt", "title": "Onboarding: Copy Phase Prompt" },
+      { "command": "onb.copyFullPrompt", "title": "Onboarding: Copy Full Requirements Prompt" },
+      { "command": "onb.setStatus", "title": "Set Status" },
+      { "command": "onb.exportReport", "title": "Onboarding: Export Implementation Report" },
+      { "command": "onb.reset", "title": "Onboarding: Reset Tracker" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "onb.openGuide", "when": "view == onbRequirements", "group": "navigation@1" },
+        { "command": "onb.copyPhasePrompt", "when": "view == onbRequirements", "group": "navigation@2" },
+        { "command": "onb.exportReport", "when": "view == onbRequirements", "group": "navigation@3" }
+      ],
+      "view/item/context": [ { "command": "onb.setStatus", "when": "view == onbRequirements && viewItem == req", "group": "inline" } ]
+    }
+  }
+}
