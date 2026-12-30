@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -8,13 +9,30 @@ import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
-import { Avatar, PageHeader } from '@/components/common';
+import { TBody, TD, TH, THead, TR, Table } from '@/components/ui/table';
+import { Avatar, ErrorState, PageHeader } from '@/components/common';
 import { IconTile } from '@/components/layout';
 import { KeyRound, SlidersHorizontal } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { api, errorMessage } from '@/services/api';
-import { titleCase } from '@/utils/format';
+import { useApi } from '@/hooks/useApi';
+import { dateTime, titleCase } from '@/utils/format';
+
+interface SecurityActivity {
+  observedIp: string;
+  source: string;
+  history: {
+    id: string;
+    success: boolean;
+    outcome?: string;
+    failureCategory?: string;
+    ipAddress: string;
+    device?: string;
+    browser?: string;
+    createdAt: string;
+  }[];
+}
 
 const schema = z.object({
   currentPassword: z.string().min(1, 'Enter your current password'),
@@ -27,6 +45,7 @@ export default function ProfilePage() {
   const { user, updateUser } = useAuth();
   const { theme, setTheme } = useTheme();
   const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm<Form>({ resolver: zodResolver(schema) });
+  const { data: security, error: securityError, loading: securityLoading, reload: reloadSecurity } = useApi<SecurityActivity>('/security/my-activity');
   if (!user) return null;
   const submit = async (v: Form) => {
     try { await api.post('/auth/change-password', { currentPassword: v.currentPassword, newPassword: v.newPassword }); toast.success('Password changed'); reset(); } catch (e) { toast.error(errorMessage(e)); }
@@ -74,6 +93,43 @@ export default function ProfilePage() {
           </CardContent>
         </Card>
       </div>
+      <Card className="mt-4">
+        <CardHeader>
+          <div>
+            <CardTitle>Sign-in activity</CardTitle>
+            <CardDescription>Your recent sign-ins and the address observed by SUMA. It may reflect a VPN, proxy, or network gateway rather than your device's local address.</CardDescription>
+            <Button variant="outline" size="sm" className="mt-2" asChild><Link to="/security?tab=logins">Full sign-in history</Link></Button>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {securityError && <ErrorState message={securityError} onRetry={reloadSecurity} />}
+          {securityLoading && !security && <p className="text-sm text-muted-foreground" role="status">Loading sign-in activity…</p>}
+          {security && (
+            <>
+              <div className="rounded-xl bg-muted/60 p-4">
+                <p className="text-xs font-medium text-muted-foreground">Current observed IP address</p>
+                <p className="mt-1 font-mono text-sm">{security.observedIp}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{security.source}</p>
+              </div>
+              {security.history.length === 0 ? <p className="text-sm text-muted-foreground">No sign-in history is available.</p> : (
+                <Table scrollLabel="Recent sign-in activity">
+                  <THead><TR><TH>When</TH><TH>Result</TH><TH>IP address</TH><TH>Device and browser</TH></TR></THead>
+                  <TBody>{security.history.map((entry) => (
+                    <TR key={entry.id}>
+                      <TD className="num whitespace-nowrap text-xs">{dateTime(entry.createdAt)}</TD>
+                      <TD><Badge tone={entry.success ? 'green' : entry.outcome?.startsWith('PENDING') ? 'amber' : entry.outcome === 'VERIFIED' ? 'neutral' : 'red'}>
+                        {entry.success ? 'Successful' : titleCase(entry.failureCategory ?? entry.outcome ?? 'Failed')}
+                      </Badge></TD>
+                      <TD className="font-mono text-xs">{entry.ipAddress}</TD>
+                      <TD className="text-xs">{[entry.device, entry.browser].filter(Boolean).join(' · ') || '—'}</TD>
+                    </TR>
+                  ))}</TBody>
+                </Table>
+              )}
+            </>
+          )}
+        </CardContent>
+      </Card>
     </>
   );
 }

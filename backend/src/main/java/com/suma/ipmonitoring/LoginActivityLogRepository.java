@@ -10,10 +10,19 @@ import java.util.List;
 import java.util.UUID;
 
 public interface LoginActivityLogRepository extends JpaRepository<LoginActivityLog, UUID>, JpaSpecificationExecutor<LoginActivityLog> {
+    @Query("""
+            select count(l) from LoginActivityLog l where l.createdAt > :after and
+              ((:success = true and l.success = true) or (:success = false and l.failureCategory is not null))
+            """)
     long countBySuccessAndCreatedAtAfter(boolean success, Instant after);
     long countByFailureCategoryAndCreatedAtAfter(String category, Instant after);
     long countBySuspiciousTrueAndCreatedAtAfter(Instant after);
+    @Query("select count(l) from LoginActivityLog l where l.ipAddress = :ip and l.failureCategory is not null and l.createdAt > :after")
     long countByIpAddressAndSuccessFalseAndCreatedAtAfter(String ip, Instant after);
+    @Query("""
+            select count(l) from LoginActivityLog l where lower(l.usernameAttempted) = lower(:username)
+              and l.failureCategory is not null and l.createdAt > :after
+            """)
     long countByUsernameAttemptedIgnoreCaseAndSuccessFalseAndCreatedAtAfter(String username, Instant after);
     List<LoginActivityLog> findTop5ByUserIdAndSuccessTrueOrderByCreatedAtDesc(UUID userId);
 
@@ -22,7 +31,7 @@ public interface LoginActivityLogRepository extends JpaRepository<LoginActivityL
 
     @Query("""
             select l.ipAddress as ip, count(l) as attempts, max(l.createdAt) as lastAttempt
-            from LoginActivityLog l where l.success = false and l.createdAt > :after
+            from LoginActivityLog l where l.failureCategory is not null and l.createdAt > :after
             group by l.ipAddress having count(l) >= :threshold order by count(l) desc
             """)
     List<IpAttemptCount> repeatedFailures(Instant after, long threshold);

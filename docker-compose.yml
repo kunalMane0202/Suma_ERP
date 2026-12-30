@@ -4,12 +4,12 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: suma
-      POSTGRES_USER: ${SUMA_DB_USER:-suma}
+      POSTGRES_USER: suma
       POSTGRES_PASSWORD: ${SUMA_DB_PASSWORD:?set SUMA_DB_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${SUMA_DB_USER:-suma} -d suma"]
+      test: ["CMD-SHELL", "pg_isready -U suma -d suma"]
       interval: 5s
       retries: 20
 
@@ -27,6 +27,8 @@ services:
     environment:
       SUMA_DB_URL: ${SUMA_DB_URL:-jdbc:postgresql://postgres:5432/suma}
       SUMA_DB_MIGRATION_URL: ${SUMA_DB_MIGRATION_URL:-jdbc:postgresql://postgres:5432/suma}
+      SUMA_DB_MIGRATION_USER: ${SUMA_DB_MIGRATION_USER:-${SUMA_DB_USER:-suma}}
+      SUMA_DB_MIGRATION_PASSWORD: ${SUMA_DB_MIGRATION_PASSWORD:-${SUMA_DB_PASSWORD:-suma}}
       SUMA_DB_USER: ${SUMA_DB_USER:-suma}
       SUMA_DB_PASSWORD: ${SUMA_DB_PASSWORD}
       SUMA_JWT_SECRET: ${SUMA_JWT_SECRET:?set SUMA_JWT_SECRET in .env}

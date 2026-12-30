@@ -1,7 +1,9 @@
 package com.suma.ipmonitoring;
 
 import com.suma.common.ApiException;
+import com.suma.common.ClientIpResolver;
 import com.suma.common.PageResponse;
+import com.suma.security.AuthUser;
 import com.suma.security.CurrentUser;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -9,6 +11,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -32,10 +35,24 @@ import java.util.UUID;
 public class SecurityController {
     private final SecurityMonitoringService service;
     private final IpRuleService ipRules;
+    private final ClientIpResolver ipResolver;
 
-    public SecurityController(SecurityMonitoringService service, IpRuleService ipRules) {
+    public SecurityController(SecurityMonitoringService service, IpRuleService ipRules, ClientIpResolver ipResolver) {
         this.service = service;
         this.ipRules = ipRules;
+        this.ipResolver = ipResolver;
+    }
+
+    public record MyActivity(String observedIp, String source, List<SecurityMonitoringService.LoginDto> history) {}
+
+    @GetMapping("/my-activity")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Get the current user's observed connection IP and recent sign-in history")
+    public MyActivity myActivity(HttpServletRequest request) {
+        AuthUser user = CurrentUser.get();
+        var history = service.loginActivity(new SecurityMonitoringService.Filter(null, user.id(), null, null, null, null, null),
+                false, 0, 50);
+        return new MyActivity(ipResolver.resolve(request), "Server-observed connection", history.content());
     }
 
     private static SecurityMonitoringService.Filter filter(String ip, UUID userId, String username, Boolean success, String category, Instant from, Instant to) {

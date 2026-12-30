@@ -12,6 +12,8 @@ import { Field } from '@/components/ui/label';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { errorMessage } from '@/services/api';
+import { TrustVerification } from './TrustVerification';
+import type { Me, TrustChallenge } from '@/types/api';
 
 const schema = z.object({
   username: z.string().trim().min(1, 'Enter your username or email'),
@@ -20,24 +22,31 @@ const schema = z.object({
 type FormValues = z.infer<typeof schema>;
 
 export function LoginPage() {
-  const { login, user, ready } = useAuth();
+  const { login, user, ready, acceptToken } = useAuth();
   const { setTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
   const [error, setError] = useState<string | null>(null);
+  const [challenge, setChallenge] = useState<TrustChallenge | null>(null);
+  const [recoverPasskey, setRecoverPasskey] = useState(false);
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormValues>({ resolver: zodResolver(schema) });
 
   if (ready && user) return <Navigate to="/" replace />;
 
-  const onSubmit = async (v: FormValues) => {
-    setError(null);
-    try {
-      const me = await login(v.username, v.password);
+  const finish = (me: Me) => {
       setTheme(me.themePreference === 'DARK' ? 'DARK' : 'LIGHT');
       const from = (location.state as { from?: string } | null)?.from;
       // only follow a plain in-app path (blocks //host and backslash tricks that browsers treat as external)
       const safe = from && /^\/(?![/\\])[^\\]*$/.test(from) && from !== '/login' ? from : '/';
       navigate(safe, { replace: true });
+  };
+
+  const onSubmit = async (v: FormValues) => {
+    setError(null);
+    try {
+      const result = await login(v.username, v.password, recoverPasskey);
+      if ('method' in result) setChallenge(result);
+      else finish(result);
     } catch (e) {
       setError(errorMessage(e, 'Sign-in failed. Try again.'));
     }
@@ -87,16 +96,21 @@ export function LoginPage() {
           <div className="mb-6 flex items-center gap-2.5 lg:hidden"><img src="/favicon.svg" alt="" width={36} height={36} className="h-9 w-9 rounded-xl" /><span className="font-display font-bold">SUMA Tracking Tool</span></div>
           <h1 className="text-[26px] font-bold">Welcome back</h1>
           <p className="mt-1.5 text-sm text-muted-foreground">Sign in with your SUMA account. Your sign-in starts today's attendance record.</p>
-          <form className="mt-7 space-y-4" onSubmit={handleSubmit(onSubmit)} noValidate>
+          {challenge ? <TrustVerification initial={challenge} onComplete={(token) => finish(acceptToken(token))}
+            onCancel={() => setChallenge(null)} /> : <form className="mt-7 space-y-4" onSubmit={handleSubmit(onSubmit)} noValidate>
             <Field label="Username or email" htmlFor="username" error={errors.username?.message}>
               <Input id="username" autoComplete="username" autoFocus className="h-11" aria-invalid={!!errors.username} {...register('username')} />
             </Field>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={recoverPasskey} onChange={(event) => setRecoverPasskey(event.target.checked)} />
+              Replace a lost passkey with a recovery code
+            </label>
             <Field label="Password" htmlFor="password" error={errors.password?.message}>
               <Input id="password" type="password" autoComplete="current-password" className="h-11" aria-invalid={!!errors.password} {...register('password')} />
             </Field>
             {error && <p role="alert" className="rounded-xl bg-breach/10 px-3.5 py-2.5 text-sm font-medium text-breach">{error}</p>}
             <Button type="submit" className="w-full" size="lg" loading={isSubmitting}><Lock /> Sign in</Button>
-          </form>
+          </form>}
           <div className="mt-4 flex justify-between text-sm">
             <Link to="/forgot-password" className="font-medium text-primary hover:underline">Forgot password?</Link>
             <Link to="/request-account" className="font-medium text-primary hover:underline">Request an account</Link>

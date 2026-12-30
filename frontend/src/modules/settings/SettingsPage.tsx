@@ -3,6 +3,7 @@ import { Bell, Check, CheckCircle2, LayoutGrid, ListPlus, Clock, Coffee, FileTex
 import { FeedItem, IconTile } from '@/components/layout';
 import { Fragment, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -22,6 +23,7 @@ import { api, errorMessage } from '@/services/api';
 import { dateTime, titleCase } from '@/utils/format';
 import type { AttendanceSettings } from '@/types/attendance';
 import type { Page } from '@/types/api';
+import type { WorkforceConfiguration } from '@/types/workforce';
 
 export default function SettingsPage() {
   const { can } = useAuth();
@@ -33,6 +35,7 @@ export default function SettingsPage() {
         <TabsList>
           {can('ATTENDANCE_MANAGE') && <TabsTrigger value="attendance">Attendance</TabsTrigger>}
           {can('ATTENDANCE_MANAGE') && <TabsTrigger value="breaks">Break policies</TabsTrigger>}
+          {can('SETTINGS_MANAGE') && <TabsTrigger value="workforce">Roster Builder</TabsTrigger>}
           {can('SETTINGS_MANAGE') && <TabsTrigger value="system">System</TabsTrigger>}
           {can('SETTINGS_MANAGE') && <TabsTrigger value="templates">Email templates</TabsTrigger>}
           {can('ROLE_MANAGE') && <TabsTrigger value="roles">Roles & permissions</TabsTrigger>}
@@ -43,6 +46,7 @@ export default function SettingsPage() {
         </TabsList>
         <TabsContent value="attendance"><AttendanceSettingsTab /></TabsContent>
         <TabsContent value="breaks"><BreakPolicies /></TabsContent>
+        <TabsContent value="workforce"><RosterBuilderSettings /></TabsContent>
         <TabsContent value="system"><SystemSettings /></TabsContent>
         <TabsContent value="templates"><Templates /></TabsContent>
         <TabsContent value="roles"><Roles /></TabsContent>
@@ -53,6 +57,77 @@ export default function SettingsPage() {
       </UrlTabs>
     </>
   );
+}
+
+function RosterBuilderSettings() {
+  const { can } = useAuth();
+  const [settings, setSettings] = useState<WorkforceConfiguration | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    api.get<WorkforceConfiguration>('/workforce/configuration')
+      .then((response) => setSettings(response.data))
+      .catch((e: unknown) => setError(errorMessage(e)));
+  }, []);
+
+  const save = async () => {
+    if (!settings) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { data } = await api.put<WorkforceConfiguration>('/workforce/configuration', settings);
+      setSettings(data);
+      toast.success('Roster Builder configuration saved.');
+    } catch (e) {
+      setError(errorMessage(e, 'Roster configuration could not be saved.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const update = <K extends keyof WorkforceConfiguration>(key: K, value: WorkforceConfiguration[K]) => {
+    setSettings((current) => current ? { ...current, [key]: value } : current);
+  };
+
+  return <Card>
+    <CardHeader><CardTitle>Roster Builder configuration</CardTitle>
+      <CardDescription>Server-enforced planner limits, approval rules, autosave timing and reporting timezone.</CardDescription></CardHeader>
+    <CardContent className="space-y-4">
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {!settings ? <TableSkeleton rows={3} /> : <>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <Field label="Default reporting timezone" htmlFor="roster-timezone">
+            <Input id="roster-timezone" value={settings.defaultTimezone} onChange={(e) => update('defaultTimezone', e.target.value)} />
+          </Field>
+          <Field label="Maximum consecutive working days" htmlFor="roster-consecutive">
+            <Input id="roster-consecutive" type="number" min={1} max={31} value={settings.maxConsecutiveDays}
+              onChange={(e) => update('maxConsecutiveDays', Number(e.target.value))} />
+          </Field>
+          <Field label="Maximum weekly hours" htmlFor="roster-weekly-hours">
+            <Input id="roster-weekly-hours" type="number" min={1} max={168} step={0.5} value={settings.maxWeeklyHours}
+              onChange={(e) => update('maxWeeklyHours', Number(e.target.value))} />
+          </Field>
+          <Field label="Minimum rest between shifts (hours)" htmlFor="roster-rest">
+            <Input id="roster-rest" type="number" min={0} max={48} step={0.5} value={settings.minRestHours}
+              onChange={(e) => update('minRestHours', Number(e.target.value))} />
+          </Field>
+          <Field label="Autosave interval (seconds)" htmlFor="roster-autosave">
+            <Input id="roster-autosave" type="number" min={1} max={120} value={settings.autosaveSeconds}
+              onChange={(e) => update('autosaveSeconds', Number(e.target.value))} />
+          </Field>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="flex items-center gap-2 text-sm"><Switch checked={settings.approvalRequired}
+            onCheckedChange={(value) => update('approvalRequired', value)} /> Require approval before publication</label>
+          <label className="flex items-center gap-2 text-sm"><Switch checked={settings.notificationsEnabled}
+            onCheckedChange={(value) => update('notificationsEnabled', value)} /> Notify affected employees</label>
+          <label className="flex items-center gap-2 text-sm"><Switch checked={settings.nightRotationEnabled}
+            onCheckedChange={(value) => update('nightRotationEnabled', value)} /> Enable night rotation rules</label>
+        </div>
+        {!can('SETTINGS_MANAGE') && <p className="text-sm text-muted-foreground">Settings are read-only for your account.</p>}
+        <Button disabled={!can('SETTINGS_MANAGE') || busy} loading={busy} onClick={save}>Save roster settings</Button>
+      </>}
+    </CardContent>
+  </Card>;
 }
 
 const opt = z.preprocess((v) => (v === '' || v == null || Number.isNaN(v) ? undefined : Number(v)), z.number().int().positive().optional());
@@ -187,6 +262,8 @@ function BreakPolicies() {
 
 interface Setting { key: string; value?: string; valueType: string; category: string; description?: string; updatedAt: string }
 interface Ref { statuses: { code: string; label: string; color: string }[]; priorities: { code: string; label: string; color: string }[] }
+const signInPolicyKeys = new Set(['security.max_failed_logins', 'security.lock_minutes', 'retention.security_log_days',
+  'security.new_device_mfa', 'security.device_approval_required', 'security.signin_notifications']);
 
 function SystemSettings() {
   const { data, reload } = useApi<Setting[]>('/settings');
@@ -196,11 +273,12 @@ function SystemSettings() {
   const save = async (key: string) => {
     try { await api.put(`/settings/${key}`, { value: values[key] }); toast.success('Setting saved'); reload(); } catch (e) { toast.error(errorMessage(e)); }
   };
-  const visible = (data ?? []).filter((s) => s.key !== 'dashboard.widgets');
+  const visible = (data ?? []).filter((s) => s.key !== 'dashboard.widgets' && !s.key.startsWith('reports.email.'));
   const groups = [...new Set(visible.map((s) => s.category))];
   return (
     <div className="grid gap-4 xl:grid-cols-3">
       <div className="space-y-4 xl:col-span-2">
+        <ReportEmailSettingsCard />
         {groups.map((g) => (
           <Card key={g}>
             <CardHeader><div className="flex items-center gap-3"><IconTile icon={SlidersHorizontal} tone="soft" /><CardTitle>{titleCase(g)}</CardTitle></div></CardHeader>
@@ -208,8 +286,13 @@ function SystemSettings() {
               {visible.filter((s) => s.category === g).map((s) => (
                 <div key={s.key} className="grid items-center gap-2 rounded-xl bg-muted/40 p-3 sm:grid-cols-[1fr_14rem_auto]">
                   <div><p className="text-sm font-medium">{s.description}</p><p className="font-mono text-xs text-muted-foreground">{s.key}</p></div>
-                  <Input aria-label={s.description ?? s.key} type={s.valueType === 'NUMBER' ? 'number' : 'text'} value={values[s.key] ?? ''} onChange={(e) => setValues({ ...values, [s.key]: e.target.value })} />
-                  <Button size="sm" variant="outline" disabled={values[s.key] === (s.value ?? '')} onClick={() => save(s.key)}>Save</Button>
+                  {signInPolicyKeys.has(s.key) ? <>
+                    <p className="text-sm">{s.value}</p>
+                    <Button size="sm" variant="outline" asChild><Link to="/security?tab=logins">Sign-in policy</Link></Button>
+                  </> : <>
+                    <Input aria-label={s.description ?? s.key} type={s.valueType === 'NUMBER' ? 'number' : 'text'} value={values[s.key] ?? ''} onChange={(e) => setValues({ ...values, [s.key]: e.target.value })} />
+                    <Button size="sm" variant="outline" disabled={values[s.key] === (s.value ?? '')} onClick={() => save(s.key)}>Save</Button>
+                  </>}
                 </div>
               ))}
             </CardContent>
@@ -228,6 +311,73 @@ function SystemSettings() {
         ))}
       </div>
     </div>
+  );
+}
+
+interface ReportEmailConfig { recipients: string; frequency: string; hourUtc: number; reportType: string }
+
+const SCHEDULED_REPORT_TYPES = [
+  ['productivity', 'Employee productivity'],
+  ['sla', 'SLA compliance'],
+  ['pending', 'Pending tickets'],
+  ['ageing', 'Ticket ageing'],
+  ['client', 'Client report'],
+  ['project', 'Project report'],
+  ['team', 'Team report'],
+  ['daily', 'Daily analytics'],
+  ['weekly', 'Weekly analytics'],
+  ['monthly', 'Monthly analytics'],
+] as const;
+
+function ReportEmailSettingsCard() {
+  const { data, reload } = useApi<ReportEmailConfig>('/settings/report-email');
+  const [draft, setDraft] = useState<ReportEmailConfig | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { if (data) setDraft(data); }, [data]);
+  const save = async () => {
+    if (!draft) return;
+    setSaving(true);
+    try {
+      const { data: updated } = await api.put<ReportEmailConfig>('/settings/report-email', draft);
+      setDraft(updated);
+      toast.success('Report email settings saved');
+      reload();
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setSaving(false); }
+  };
+  if (!draft) return <TableSkeleton />;
+  const dirty = !data || draft.recipients !== data.recipients || draft.frequency !== data.frequency
+    || draft.hourUtc !== data.hourUtc || draft.reportType !== data.reportType;
+  return (
+    <Card>
+      <CardHeader><div><CardTitle>Operational report emails</CardTitle><CardDescription>Choose which team or analytics report to send, its cadence, and default recipients. Scheduled reports cover the previous complete period and run in UTC.</CardDescription></div></CardHeader>
+      <CardContent className="space-y-4">
+        <Field label="Default recipients" htmlFor="report-email-recipients" hint="Separate addresses with commas or new lines; up to 20 recipients.">
+          <Textarea id="report-email-recipients" rows={3} value={draft.recipients} onChange={(e) => setDraft({ ...draft, recipients: e.target.value })}
+            placeholder="person@example.com, another@example.com" />
+        </Field>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Report to schedule" htmlFor="report-email-type">
+            <NativeSelect id="report-email-type" value={draft.reportType} onChange={(e) => setDraft({ ...draft, reportType: e.target.value })}>
+              {SCHEDULED_REPORT_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </NativeSelect>
+          </Field>
+          <Field label="Automatic schedule" htmlFor="report-email-frequency">
+            <NativeSelect id="report-email-frequency" value={draft.frequency} onChange={(e) => setDraft({ ...draft, frequency: e.target.value })}>
+              <option value="OFF">Off</option><option value="DAILY">Daily</option><option value="WEEKLY">Weekly</option><option value="MONTHLY">Monthly</option>
+            </NativeSelect>
+          </Field>
+          <Field label="Queue at (UTC hour)" htmlFor="report-email-hour" hint="The scheduler checks hourly; delivery still requires SMTP configuration.">
+            <Input id="report-email-hour" type="number" min={0} max={23} value={draft.hourUtc}
+              onChange={(e) => setDraft({ ...draft, hourUtc: Number(e.target.value) })} />
+          </Field>
+        </div>
+        <div className="flex items-center justify-between border-t pt-4">
+          <p className="text-xs text-muted-foreground">Daily: previous day · Weekly: previous Mon–Sun · Monthly: previous calendar month</p>
+          <Button onClick={save} loading={saving} disabled={!dirty}>Save report settings</Button>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 

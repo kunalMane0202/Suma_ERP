@@ -45,6 +45,13 @@ public class AccountAccessController {
         service.completePasswordAction(req, ipResolver.clientInfo(http).ip());
     }
 
+    @PostMapping("/auth/password/challenge")
+    public org.springframework.http.ResponseEntity<AccountAccessDtos.PasswordChallengeResponse> passwordChallenge(
+            @Valid @RequestBody AccountAccessDtos.PasswordChallengeRequest req, HttpServletRequest http) {
+        return org.springframework.http.ResponseEntity.ok().header("Cache-Control", "no-store")
+                .body(service.passwordChallenge(req.token(), ipResolver.clientInfo(http).ip()));
+    }
+
     @GetMapping("/account-requests")
     @PreAuthorize("hasAuthority('USER_WRITE')")
     public List<AccountAccessDtos.RegistrationRequestSummary> pendingRequests() {

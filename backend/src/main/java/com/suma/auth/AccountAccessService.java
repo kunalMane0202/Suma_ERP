@@ -42,11 +42,12 @@ public class AccountAccessService {
     private final AuditService audit;
     private final Clock clock;
     private final String publicUrl;
+    private final TrustAuthentication trust;
 
     public AccountAccessService(RegistrationRequestRepository requests, PasswordActionTokenRepository tokens,
                                 UserRepository users, UserAdminService userAdmin, NotificationService notifications,
                                 PasswordEncoder encoder, LoginRateLimiter rateLimiter, AuthService auth,
-                                AuditService audit, Clock clock,
+                                AuditService audit, Clock clock, TrustAuthentication trust,
                                 @Value("${suma.public-url:http://localhost:5173}") String publicUrl) {
         this.requests = requests;
         this.tokens = tokens;
@@ -59,6 +60,7 @@ public class AccountAccessService {
         this.audit = audit;
         this.clock = clock;
         this.publicUrl = publicUrl.replaceAll("/+$", "");
+        this.trust = trust;
     }
 
     @Transactional
@@ -83,20 +85,47 @@ public class AccountAccessService {
     }
 
     @Transactional
+    public AccountAccessDtos.PasswordChallengeResponse passwordChallenge(String rawToken, String ip) {
+        rateLimit("password-challenge:", ip);
+        String hash = AuthService.hash(rawToken);
+        var token = validToken(hash);
+        User user = users.findById(token.getUserId()).orElseThrow(AccountAccessService::invalidLink);
+        com.suma.ipmonitoring.SignInRequest.identify(user.getId(), user.getUsername());
+        if ("SETUP".equals(token.getPurpose()) && "INACTIVE".equals(user.getStatus())) {
+            return new AccountAccessDtos.PasswordChallengeResponse("EMAIL_OTP", trust.sendSetupCode(user, hash, ip));
+        }
+        if ("RESET".equals(token.getPurpose()) && user.isActive()) {
+            String method = trust.enrolled(user.getId()) ? "TOTP" : "NONE";
+            com.suma.ipmonitoring.SignInRequest.method(method);
+            return new AccountAccessDtos.PasswordChallengeResponse(method, null);
+        }
+        throw invalidLink();
+    }
+
+    @Transactional(noRollbackFor = ApiException.class)
     public void completePasswordAction(AccountAccessDtos.PasswordCompletionRequest req, String ip) {
         rateLimit("password-complete:", ip);
         Instant now = Instant.now(clock);
-        PasswordActionToken token = tokens.findForUpdateByTokenHash(AuthService.hash(req.token()))
-                .filter(t -> t.getUsedAt() == null && t.getExpiresAt().isAfter(now))
-                .orElseThrow(() -> ApiException.badRequest("This password link is invalid or expired"));
+        String hash = AuthService.hash(req.token());
+        PasswordActionToken token = validToken(hash);
         User user = users.findById(token.getUserId()).orElseThrow(() -> ApiException.badRequest("This password link is invalid or expired"));
+        com.suma.ipmonitoring.SignInRequest.identify(user.getId(), user.getUsername());
 
         if ("SETUP".equals(token.getPurpose())) {
             if (!"INACTIVE".equals(user.getStatus())) throw ApiException.badRequest("This password link is invalid or expired");
+            trust.lockAccount(user.getId());
+            trust.verifySetup(user.getId(), req.challengeId(), hash, req.code(), ip);
+            trust.requireEnrollment(user.getId());
             user.setStatus("ACTIVE");
             audit.log("ACCOUNT_ACTIVATED", "User", user.getId(), "Initial password set");
         } else if ("RESET".equals(token.getPurpose())) {
             if (!user.isActive()) throw ApiException.badRequest("This password link is invalid or expired");
+            trust.lockAccount(user.getId());
+            if (trust.enrolled(user.getId())) {
+                com.suma.ipmonitoring.SignInRequest.method("TOTP");
+                trust.limit("trust-reset", user.getId(), ip);
+                if (!trust.verifyFactor(user.getId(), req.code())) throw TrustAuthentication.invalid();
+            }
             int ended = auth.endOtherSessions(user.getId(), null, "Password reset by user", null);
             audit.log("PASSWORD_RESET", "User", user.getId(), ended > 0 ? "Signed out " + ended + " session(s)" : null);
         } else {
@@ -110,6 +139,15 @@ public class AccountAccessService {
         tokens.invalidateUnused(user.getId(), token.getPurpose(), now);
     }
 
+    private PasswordActionToken validToken(String hash) {
+        return tokens.findForUpdateByTokenHash(hash).filter(t -> t.getUsedAt() == null && t.getExpiresAt().isAfter(Instant.now(clock)))
+                .orElseThrow(AccountAccessService::invalidLink);
+    }
+
+    private static ApiException invalidLink() {
+        return ApiException.badRequest("This password link is invalid or expired");
+    }
+
     @Transactional(readOnly = true)
     public List<AccountAccessDtos.RegistrationRequestSummary> pendingRequests() {
         requireAdmin();
@@ -121,6 +159,7 @@ public class AccountAccessService {
     @Transactional
     public void approve(UUID id, AccountAccessDtos.ApproveRequest req) {
         AuthUser actor = requireAdmin();
+        auth.requireSensitiveAction(actor);
         RegistrationRequestEntity request = requests.findById(id).orElseThrow(() -> ApiException.notFound("Account request"));
         if (!"PENDING".equals(request.getStatus())) throw ApiException.conflict("Account request has already been reviewed");
 
@@ -135,7 +174,7 @@ public class AccountAccessService {
         request.setReviewedBy(actor.id());
         request.setCreatedUserId(user.getId());
         sendToken(user, "SETUP");
-        audit.log("ACCOUNT_REQUEST_APPROVED", "AccountRegistrationRequest", id, "Created user " + user.getId());
+        audit.log("ACCOUNT_REQUEST_APPROVED", "AccountRegistrationRequest", id, "HR record verified for user " + user.getId());
     }
 
     @Transactional

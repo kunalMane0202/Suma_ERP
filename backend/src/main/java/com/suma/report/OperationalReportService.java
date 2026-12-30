@@ -26,8 +26,7 @@ public class OperationalReportService {
 
     public record Report(String type, String title, LocalDate from, LocalDate to, List<String> columns, List<Map<String, Object>> rows) {}
 
-    private MapSqlParameterSource params(AuthUser me, LocalDate from, LocalDate to, UUID projectId, UUID clientId, UUID teamId) {
-        Set<UUID> projects = scope.visibleProjectIds(me);
+    private MapSqlParameterSource params(Set<UUID> projects, LocalDate from, LocalDate to, UUID projectId, UUID clientId, UUID teamId) {
         return new MapSqlParameterSource()
                 .addValue("from", Timestamp.from(from.atStartOfDay(ZoneOffset.UTC).toInstant()))
                 .addValue("to", Timestamp.from(to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()))
@@ -44,6 +43,15 @@ public class OperationalReportService {
 
     @Transactional(readOnly = true)
     public Report run(AuthUser me, String type, LocalDate from0, LocalDate to0, UUID projectId, UUID clientId, UUID teamId) {
+        return runScoped(scope.visibleProjectIds(me), type, from0, to0, projectId, clientId, teamId);
+    }
+
+    @Transactional(readOnly = true)
+    public Report runForOrganization(String type, LocalDate from, LocalDate to) {
+        return runScoped(null, type, from, to, null, null, null);
+    }
+
+    private Report runScoped(Set<UUID> projects, String type, LocalDate from0, LocalDate to0, UUID projectId, UUID clientId, UUID teamId) {
         LocalDate to = to0 == null ? LocalDate.now(clock) : to0;
         LocalDate from = from0 == null ? switch (type) {
             case "daily" -> to;
@@ -51,7 +59,7 @@ public class OperationalReportService {
             default -> to.minusDays(29);
         } : from0;
         if (from.isAfter(to)) throw new IllegalArgumentException("from must be before to");
-        var p = params(me, from, to, projectId, clientId, teamId);
+        var p = params(projects, from, to, projectId, clientId, teamId);
         return switch (type) {
             case "productivity" -> new Report(type, "Employee productivity", from, to,
                     List.of("employeeCode", "employee", "role", "assigned", "resolved", "open", "breached", "avgResolutionHours", "comments"),

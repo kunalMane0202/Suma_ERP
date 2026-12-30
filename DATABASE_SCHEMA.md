@@ -1,6 +1,6 @@
 # SUMA Tracking Tool — Database schema
 
-PostgreSQL 16. The schema is owned by **Flyway** migrations in `backend/src/main/resources/db/migration` (`V1`–`V8`); Hibernate only validates it (`ddl-auto: validate`). This document is generated from the live schema and annotated.
+PostgreSQL. The schema is owned by **Flyway** migrations in `backend/src/main/resources/db/migration` (`V1`–`V19`); Hibernate only validates it (`ddl-auto: validate`). The workforce planner extensions are introduced in V18 and V19.
 
 ## Conventions
 
@@ -22,6 +22,9 @@ projects ─ attendance_settings (optional project override; one global row with
 projects ─ project_lead_id / project_lead_email (+ verified flag) ; project_members.designation = PROJECT_LEAD
 users ─< attendance_daily_summary (UNIQUE user_id, work_date)
 projects ─< attendance_report_logs (UNIQUE project_id, report_type, year, month, day → idempotent monthly delivery)
+projects ─< workforce_rosters ─< workforce_roster_entries
+workforce_roster_entries.employee_code → users.employee_code (validated against active users and project_members)
+report_email_runs (UNIQUE report_type, period_start → idempotent scheduled operational report delivery)
 users ─< login_activity_logs ; ip_address ─< ip_activity_logs / anonymous_access_logs
 clients ─< projects ─< tickets ─< ticket_comments / ticket_attachments / ticket_history
 ```
@@ -34,6 +37,7 @@ clients ─< projects ─< tickets ─< ticket_comments / ticket_attachments / t
 | At most one active break per employee | partial unique index `uq_break_one_active_per_user (user_id) WHERE status='ACTIVE'` |
 | At most one open idle event per session | partial unique index `uq_idle_one_open_per_session (session_id) WHERE ended_at IS NULL` |
 | Monthly report generated/sent once per project and month | `attendance_report_logs UNIQUE (project_id, report_type, period_year, period_month, period_day)` |
+| Scheduled report type and cadence queued once per completed period | `report_email_runs PRIMARY KEY (report_type, frequency, period_start)` |
 | Break reminder sent once per sequence | `break_reminders UNIQUE (break_id, reminder_type, sequence_no)` |
 | External tickets ingested once | partial unique index `uq_tickets_external (external_system, external_id)` |
 | Daily summary row per employee/day | `attendance_daily_summary UNIQUE (user_id, work_date)` |
@@ -801,6 +805,45 @@ Indexes: `btree (id)`; `btree (user_id, period_year, period_month)`
 
 Indexes: `btree (id)`; `btree (project_id, report_type, period_year, period_month, period_day)`; `btree (status, next_retry_at)`
 
+## Workforce roster planning
+
+Rosters and shift definitions are shared with ERP projects and users. Employee codes in imported rows are intentionally not foreign keys so that unknown or inactive employees remain visible as validation issues rather than causing the import transaction to fail.
+
+V18 extends rosters with names, explicit date ranges, reporting timezone, parent/revision and approval metadata. It adds optimistic cell versions, lock flags, shift display metadata, project coverage rules, employee availability/skills/leaves, templates, request/notification tables, planner configuration and immutable published snapshots. Shift codes may be null for unassigned draft cells. V19 retains the existing direct-publish behavior by default; administrators can enable approval-required publishing in planner settings.
+
+Additional planner tables: `workforce_roster_versions`, `workforce_project_shift_requirements`, `workforce_employee_skills`, `workforce_employee_availability`, `workforce_employee_leaves`, `workforce_roster_templates`, `workforce_roster_template_entries`, `workforce_roster_requests`, `workforce_notifications`, and `workforce_planner_config`.
+
+### `workforce_shift_types`
+
+| Column | Type | Null | Default / reference |
+|---|---|---|---|
+| `code` | character varying(20) | no | primary key |
+| `start_time` | time without time zone | yes | both shift times are null for non-working codes |
+| `end_time` | time without time zone | yes | overnight shifts are supported |
+| `active` | boolean | no | true |
+
+### `workforce_rosters`
+
+| Column | Type | Null | Default / reference |
+|---|---|---|---|
+| `id` | uuid | no | gen_random_uuid() |
+| `project_id` | uuid | no | → `projects` |
+| `period` | character varying(7) | no | `YYYY-MM` |
+| `status` | character varying(20) | no | `DRAFT` |
+| `created_by` | uuid | yes | → `users` |
+| `created_at` | timestamp with time zone | no | now() |
+| `published_at` | timestamp with time zone | yes |  |
+
+### `workforce_roster_entries`
+
+| Column | Type | Null | Default / reference |
+|---|---|---|---|
+| `id` | uuid | no | gen_random_uuid() |
+| `roster_id` | uuid | no | → `workforce_rosters` |
+| `employee_code` | character varying(40) | no | Uppercase ERP employee code |
+| `work_date` | date | no |  |
+| `shift_code` | character varying(20) | no | Validated against active `workforce_shift_types` |
+
 ## Login security and IP monitoring
 
 ### `login_activity_logs`
@@ -1114,6 +1157,17 @@ Indexes: `btree (article_id, created_at DESC)`; `btree (id)`
 | `updated_at` | timestamp with time zone | no | now() |
 
 Indexes: `btree (setting_key)`
+
+### `report_email_runs`
+
+| Column | Type | Null | Default / reference |
+|---|---|---|---|
+| `report_type` | character varying(20) | no | Scheduled report type |
+| `period_start` | date | no | First date of the completed daily, weekly, or monthly period |
+| `frequency` | character varying(10) | no | DAILY, WEEKLY, or MONTHLY |
+| `queued_at` | timestamp with time zone | no | now() |
+
+Primary key: `(report_type, frequency, period_start)`
 
 ### `custom_fields`
 

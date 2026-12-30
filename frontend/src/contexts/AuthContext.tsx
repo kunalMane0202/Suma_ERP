@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, onSessionChange, refreshSession, setAccessToken } from '@/services/api';
-import type { Me, TokenResponse } from '@/types/api';
+import type { Me, TokenResponse, TrustChallenge } from '@/types/api';
 
 interface AuthState {
   user: Me | null;
   ready: boolean;
-  login: (username: string, password: string) => Promise<Me>;
+  login: (username: string, password: string, recoverPasskey?: boolean) => Promise<Me | TrustChallenge>;
+  acceptToken: (credentials: TokenResponse) => Me;
   logout: () => Promise<void>;
   can: (permission: string) => boolean;
   canAny: (...permissions: string[]) => boolean;
@@ -26,12 +27,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const r = await api.post<TokenResponse>('/auth/login', { username, password });
-    setAccessToken(r.data.accessToken);
-    setUser(r.data.user);
-    return r.data.user;
+  const acceptToken = useCallback((credentials: TokenResponse) => {
+    setAccessToken(credentials.accessToken);
+    setUser(credentials.user);
+    return credentials.user;
   }, []);
+
+  const login = useCallback(async (username: string, password: string, recoverPasskey = false) => {
+    const r = await api.post<TokenResponse | TrustChallenge>('/auth/login', { username, password, recoverPasskey });
+    return 'accessToken' in r.data ? acceptToken(r.data) : r.data;
+  }, [acceptToken]);
 
   const logout = useCallback(async () => {
     try {
@@ -46,11 +51,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     user,
     ready,
     login,
+    acceptToken,
     logout,
     can: (p) => !!user?.permissions.includes(p),
     canAny: (...ps) => ps.some((p) => user?.permissions.includes(p)),
     updateUser: setUser,
-  }), [user, ready, login, logout]);
+  }), [user, ready, login, acceptToken, logout]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

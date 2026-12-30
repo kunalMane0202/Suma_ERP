@@ -11,9 +11,14 @@ import java.util.UUID;
 public final class AuthDtos {
     private AuthDtos() {}
 
-    public record LoginRequest(@NotBlank @Size(max = 200) String username, @NotBlank @Size(max = 200) String password) {}
+    public record LoginRequest(@NotBlank @Size(max = 200) String username, @NotBlank @Size(max = 200) String password,
+                               boolean recoverPasskey) {}
 
     public record TokenResponse(String accessToken, long expiresInSeconds, MeResponse user) {}
+    public record VerificationRequest(@jakarta.validation.constraints.NotNull UUID id,
+                                      @Size(max = 100) String code, boolean remember,
+                                      @Size(max = 65536) String credential) {}
+    public record FactorRequest(@NotBlank @Size(max = 100) String code) {}
 
     public record ProjectRef(UUID id, String code, String name, String designation) {}
 

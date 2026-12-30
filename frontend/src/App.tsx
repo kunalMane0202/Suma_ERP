@@ -32,6 +32,10 @@ const AuditPage = lazy(() => import('@/modules/audit/AuditPage'));
 const SettingsPage = lazy(() => import('@/modules/settings/SettingsPage'));
 const NotificationsPage = lazy(() => import('@/modules/notifications/NotificationsPage'));
 const ProfilePage = lazy(() => import('@/modules/auth/ProfilePage'));
+const IntelligencePage = lazy(() => import('@/modules/intelligence/IntelligencePage'));
+const HelpSupportPage = lazy(() => import('@/modules/helpdesk/HelpSupportPage'));
+const WorkforcePage = lazy(() => import('@/modules/workforce/WorkforcePage'));
+const TrustCenterPage = lazy(() => import('@/modules/trust/TrustCenterPage'));
 
 function Loading() {
   return (
@@ -109,11 +113,15 @@ export function AppRoutes() {
           <Route path="knowledge" element={<Guard allow={has('KB_READ')}><KnowledgePage /></Guard>} />
           <Route path="automation" element={<Guard allow={has('AUTOMATION_MANAGE')}><AutomationPage /></Guard>} />
           <Route path="integrations" element={<Guard allow={has('INTEGRATION_MANAGE')}><IntegrationsPage /></Guard>} />
-          <Route path="security" element={<Guard allow={has('SECURITY_VIEW')}><SecurityPage /></Guard>} />
+          <Route path="security" element={<SecurityPage />} />
           <Route path="audit" element={<Guard allow={has('AUDIT_VIEW')}><AuditPage /></Guard>} />
           <Route path="settings" element={<Guard allow={has('SETTINGS_MANAGE', 'ATTENDANCE_MANAGE', 'ROLE_MANAGE')}><SettingsPage /></Guard>} />
           <Route path="notifications" element={<NotificationsPage />} />
           <Route path="profile" element={<ProfilePage />} />
+          <Route path="intelligence" element={<Guard allow={has('REPORT_VIEW')}><IntelligencePage /></Guard>} />
+          <Route path="help-support" element={<HelpSupportPage />} />
+          <Route path="workforce" element={<Guard allow={has('PROJECT_READ')}><WorkforcePage /></Guard>} />
+          <Route path="trust" element={<TrustCenterPage />} />
           <Route path="*" element={<div className="py-24 text-center"><h1 className="text-xl font-semibold">Page not found</h1><p className="mt-2 text-sm text-muted-foreground">Check the address or use the menu to find what you need.</p></div>} />
         </Route>
       </Routes>

@@ -6,6 +6,23 @@ import java.util.regex.Pattern;
 /** Lightweight, dependency-free user agent classification (best effort, informational only). */
 public final class UserAgentParser {
     private UserAgentParser() {}
+    public record Details(String type, String os, String version) {}
+    private static final java.util.regex.Pattern VERSION = java.util.regex.Pattern.compile(
+            "(?:edg(?:a|ios)?|opr|fxios|firefox|headlesschrome|chrome|crios|version|curl)/([0-9]+(?:\\.[0-9]+)*)",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    public static Details details(String userAgent) {
+        if (userAgent == null || userAgent.isBlank()) return new Details("Unknown", "Unknown", null);
+        String os = device(userAgent).split(" \\(", 2)[0];
+        String ua = userAgent.toLowerCase(java.util.Locale.ROOT);
+        String type = ua.contains("ipad") || ua.contains("tablet") || (ua.contains("android") && !ua.contains("mobile"))
+                ? "Tablet" : ua.contains("mobile") || ua.contains("iphone") ? "Phone" : "Desktop";
+        if (ua.contains("curl/") || ua.contains("headless") || ua.contains("postman") || ua.contains("apache-httpclient")) type = "Client";
+        var match = VERSION.matcher(userAgent);
+        String version = null;
+        while (match.find()) version = match.group(1);
+        return new Details(type, os, version);
+    }
 
     private record Browser(String name, Pattern token) {
         Browser(String name, String token) {

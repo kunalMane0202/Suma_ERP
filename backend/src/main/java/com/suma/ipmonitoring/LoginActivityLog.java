@@ -45,6 +45,14 @@ public class LoginActivityLog {
     private String suspiciousReasons;
     @Column(name = "geo_location", length = 120)
     private String geoLocation;
+    @Column(nullable = false, length = 24)
+    private String outcome = "FAILED";
+    @Column(name = "browser_device_id")
+    private UUID browserDeviceId;
+    @Column(name = "recognized_device")
+    private Boolean recognizedDevice;
+    @Column(name = "trusted_device", nullable = false)
+    private boolean trustedDevice;
     @Column(name = "correlation_id", length = 64)
     private String correlationId;
     @Column(name = "created_at", nullable = false)

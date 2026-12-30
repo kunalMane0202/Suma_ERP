@@ -59,7 +59,7 @@ public class SecurityMonitoringService {
     public record LoginDto(UUID id, UUID userId, String userName, String usernameAttempted, boolean success, String failureCategory,
                            String ipAddress, int ipVersion, UUID sessionId, String device, String browser, String userAgent,
                            String authMethod, int attemptCount, boolean suspicious, String suspiciousReasons, String geoLocation,
-                           String correlationId, Instant createdAt) {}
+                           String correlationId, Instant createdAt, String outcome) {}
 
     public record SessionDto(UUID id, UUID userId, String userName, String employeeCode, String role, String status, String ipAddress,
                              String lastIp, boolean ipChanged, String device, String browser, Instant createdAt, Instant lastSeenAt,
@@ -77,12 +77,12 @@ public class SecurityMonitoringService {
         Timestamp ts = Timestamp.from(since);
         List<Map<String, Object>> trend = jdbc.queryForList("""
                 select date_trunc(case when ? <= 48 then 'hour' else 'day' end, created_at) as bucket,
-                  count(*) filter (where success) as success, count(*) filter (where not success) as failed
+                  count(*) filter (where success) as success, count(*) filter (where failure_category is not null) as failed
                 from login_activity_logs where created_at > ? group by 1 order by 1
                 """, hours, ts);
         List<Map<String, Object>> categories = jdbc.queryForList("""
                 select failure_category as category, count(*) as count from login_activity_logs
-                where not success and created_at > ? group by 1 order by 2 desc
+                where failure_category is not null and created_at > ? group by 1 order by 2 desc
                 """, ts);
         List<Map<String, Object>> topIps = jdbc.queryForList("""
                 select ip_address as ip, count(*) as events, count(*) filter (where activity_type in ('LOGIN_FAILURE','UNKNOWN_USER')) as failures,
@@ -105,7 +105,8 @@ public class SecurityMonitoringService {
             if (f.ip() != null) ps.add(cb.like(root.get("ipAddress"), f.ip() + "%"));
             if (f.userId() != null) ps.add(cb.equal(root.get("userId"), f.userId()));
             if (f.username() != null) ps.add(cb.like(cb.lower(root.get("usernameAttempted")), "%" + f.username().toLowerCase() + "%"));
-            if (f.success() != null) ps.add(cb.equal(root.get("success"), f.success()));
+            if (Boolean.TRUE.equals(f.success())) ps.add(cb.isTrue(root.get("success")));
+            if (Boolean.FALSE.equals(f.success())) ps.add(cb.isNotNull(root.get("failureCategory")));
             if (f.category() != null) ps.add(cb.equal(root.get("failureCategory"), f.category()));
             if (f.from() != null) ps.add(cb.greaterThanOrEqualTo(root.get("createdAt"), f.from()));
             if (f.to() != null) ps.add(cb.lessThan(root.get("createdAt"), f.to()));
@@ -116,7 +117,7 @@ public class SecurityMonitoringService {
         Map<UUID, String> names = names(p.getContent().stream().map(LoginActivityLog::getUserId).filter(Objects::nonNull).toList());
         return PageResponse.of(p, l -> new LoginDto(l.getId(), l.getUserId(), names.get(l.getUserId()), l.getUsernameAttempted(), l.isSuccess(),
                 l.getFailureCategory(), l.getIpAddress(), l.getIpVersion(), l.getSessionId(), l.getDevice(), l.getBrowser(), l.getUserAgent(),
-                l.getAuthMethod(), l.getAttemptCount(), l.isSuspicious(), l.getSuspiciousReasons(), l.getGeoLocation(), l.getCorrelationId(), l.getCreatedAt()));
+                l.getAuthMethod(), l.getAttemptCount(), l.isSuspicious(), l.getSuspiciousReasons(), l.getGeoLocation(), l.getCorrelationId(), l.getCreatedAt(), l.getOutcome()));
     }
 
     @Transactional(readOnly = true)

@@ -186,10 +186,14 @@ public class UserAdminService {
         requireManageable(u, r.role());
         String oldRole = u.roleCode();
         String oldStatus = u.getStatus();
+        boolean securityChange = r.password() != null || !oldRole.equals(r.role())
+                || (r.status() != null && !oldStatus.equals(r.status())) || !u.getEmail().equalsIgnoreCase(r.email());
+        if (securityChange) auth.requireSensitiveAction(CurrentUser.get());
         if (u.getId().equals(CurrentUser.id()) && (!r.role().equals(oldRole) || (r.status() != null && !"ACTIVE".equals(r.status()))))
             throw ApiException.badRequest("You cannot change your own role or deactivate yourself");
         apply(u, r);
         if (r.password() != null) u.setPasswordHash(encoder.encode(r.password()));
+        if (securityChange) auth.endOtherSessions(id, null, "Account security details updated", CurrentUser.id());
         if (!oldRole.equals(u.roleCode())) audit.log("USER_ROLE_CHANGED", "User", id, oldRole + " -> " + u.roleCode());
         if (!oldStatus.equals(u.getStatus())) audit.log("USER_STATUS_CHANGED", "User", id, oldStatus + " -> " + u.getStatus());
         audit.log("USER_UPDATED", "User", id, u.getUsername());
@@ -199,6 +203,7 @@ public class UserAdminService {
 
     @Transactional
     public void resetPassword(UUID id, String newPassword) {
+        auth.requireSensitiveAction(CurrentUser.get());
         User u = users.findById(id).orElseThrow(() -> ApiException.notFound("User"));
         requireManageable(u, null);
         u.setPasswordHash(encoder.encode(newPassword));

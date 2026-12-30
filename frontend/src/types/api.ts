@@ -12,7 +12,15 @@ export interface Me {
 
 export type Role = 'ADMIN' | 'MANAGER' | 'TEAM_LEADER' | 'L1' | 'L2' | 'L3';
 
-export interface TokenResponse { accessToken: string; expiresInSeconds: number; user: Me }
+export interface TokenResponse { accessToken: string; expiresInSeconds: number; user: Me; recoveryCodes?: string[] }
+export interface TrustChallenge {
+  id: string;
+  method: 'ENROLL' | 'TOTP' | 'PASSKEY_CREATE' | 'PASSKEY_GET' | 'PASSKEY_RECOVERY';
+  secret?: string;
+  enrollmentQr?: string;
+  options?: string;
+  recoveryCodes?: string[];
+}
 
 export interface UserSummary { id: string; employeeCode: string; fullName: string; role: Role; email: string }
 

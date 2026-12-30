@@ -57,6 +57,9 @@ Base path: `/api/v1`. Interactive documentation: `/swagger-ui.html` (OpenAPI JSO
 | PATCH | `/api/v1/projects/{id}/status` | `PROJECT_WRITE` |  |
 | GET | `/api/v1/projects/{id}/budget` | `PROJECT_READ` | Latest budget dashboard, category totals, line items and latest 20 uploads |
 | POST | `/api/v1/projects/{id}/budget` | `PROJECT_WRITE` | Multipart form with `file` (.csv/.xlsx) and optional `currency` (INR by default) |
+| GET | `/api/v1/projects/{projectId}/intelligence/budget` | `PROJECT_READ` | Latest Intelligence Center budget snapshot and the latest 20 version summaries |
+| GET | `/api/v1/projects/{projectId}/intelligence/budget/versions/{version}` | `PROJECT_READ` | Load an immutable project budget snapshot by version |
+| POST | `/api/v1/projects/{projectId}/intelligence/budget` | `PROJECT_WRITE` | Save a new immutable budget version; snapshots contain budget lines, revenue, projection months, reserve and R&R awards only |
 
 Budget files require `item`, `quantity`, and `unit_cost` columns; `category` is optional. Each line amount is quantity × unit cost, rounded to two decimal places. Files can contain up to 5,000 line items. Supported currency codes are INR, USD, EUR, GBP, AUD, CAD, JPY and SGD.
 
@@ -160,6 +163,7 @@ Log sheet imports are atomic and allow up to 5,000 rows and 200 columns. Common 
 |---|---|---|---|
 | GET | `/api/v1/reports/{type}` | `REPORT_VIEW` | type: productivity, sla, pending, ageing, client, project, team, daily, weekly, monthly |
 | GET | `/api/v1/reports/{type}/export` | `REPORT_EXPORT` |  |
+| POST | `/api/v1/reports/{type}/email` | `REPORT_EXPORT` | Queue an Excel report attachment to the supplied recipients, or system defaults when `recipients` is blank. Body: `recipients`, optional `from`, `to`, `projectId`. |
 
 ## Notifications
 
@@ -188,6 +192,22 @@ Log sheet imports are atomic and allow up to 5,000 rows and 200 columns. Common 
 | POST | `/api/v1/knowledge/categories` | `KB_WRITE` |  |
 | GET | `/api/v1/knowledge/usage` | `KB_READ` |  |
 
+## Help & Support
+
+| Method | Path | Access | Description |
+|---|---|---|---|
+| GET | `/api/v1/helpdesk/faqs` | authenticated | Published FAQs only |
+| POST | `/api/v1/helpdesk/chat` | authenticated | Exact-match lookup against published FAQs; does not search tickets or account data |
+| POST | `/api/v1/helpdesk/requests` | authenticated | Submit a confidential request owned by the current immutable user ID |
+| GET | `/api/v1/helpdesk/requests/me` | authenticated | Caller’s own request summaries only |
+| GET | `/api/v1/helpdesk/admin/requests` | `ADMIN` role | Administrator queue, including request descriptions; access is audited |
+| GET | `/api/v1/helpdesk/admin/faqs` | `ADMIN` role | List all FAQs, including unpublished entries |
+| POST | `/api/v1/helpdesk/admin/faqs` | `ADMIN` role | Create an FAQ |
+| PUT | `/api/v1/helpdesk/admin/faqs/{id}` | `ADMIN` role | Update an FAQ or its publication status |
+| PUT | `/api/v1/helpdesk/admin/requests/{id}` | `ADMIN` role | Update request status to `OPEN`, `IN_PROGRESS`, `RESOLVED` or `CLOSED` |
+
+Support content is stored in the ERP database. Request descriptions are not included in audit details. The Intelligence Center is an illustrative, browser-only calculator and does not read or save ERP records.
+
 ## Login Security & IP Activity Monitoring
 
 | Method | Path | Access | Description |
@@ -202,6 +222,7 @@ Log sheet imports are atomic and allow up to 5,000 rows and 200 columns. Common 
 | DELETE | `/api/v1/security/ip-rules/{id}` | `SECURITY_MANAGE` |  |
 | PATCH | `/api/v1/security/ip-rules/{id}` | `SECURITY_MANAGE` |  |
 | GET | `/api/v1/security/login-activity` | `SECURITY_VIEW` |  |
+| GET | `/api/v1/security/my-activity` | authenticated | Current server-observed IP and up to 50 sign-in records for the current user only |
 | GET | `/api/v1/security/reports/export` | `SECURITY_VIEW` and `REPORT_EXPORT` | Export login activity as CSV (type=logins/failed/anonymous/ip) |
 | GET | `/api/v1/security/sessions/{id}/history` | `SECURITY_VIEW` |  |
 | POST | `/api/v1/security/sessions/{id}/terminate` | `SECURITY_MANAGE` | Terminate an active session (revokes refresh tokens, closes attendance with source ADMIN_TERMINATED) |
@@ -222,6 +243,8 @@ Log sheet imports are atomic and allow up to 5,000 rows and 200 columns. Common 
 | GET | `/api/v1/settings/email-templates` | `SETTINGS_MANAGE` |  |
 | PUT | `/api/v1/settings/email-templates/{code}` | `SETTINGS_MANAGE` |  |
 | GET | `/api/v1/settings/jobs` | `SETTINGS_MANAGE` |  |
+| GET | `/api/v1/settings/report-email` | `SETTINGS_MANAGE` | Read default operational report recipients, selected report, cadence, and UTC send hour. |
+| PUT | `/api/v1/settings/report-email` | `SETTINGS_MANAGE` | Save default recipients, `reportType` (`productivity`, `sla`, `pending`, `ageing`, `client`, `project`, `team`, `daily`, `weekly`, `monthly`), `frequency` (`OFF`, `DAILY`, `WEEKLY`, `MONTHLY`), and `hourUtc` (0–23). |
 | PUT | `/api/v1/settings/priorities/{code}` | `SETTINGS_MANAGE` |  |
 | GET | `/api/v1/settings/reference` | authenticated |  |
 | PUT | `/api/v1/settings/statuses/{code}` | `SETTINGS_MANAGE` |  |
@@ -269,3 +292,38 @@ Log sheet imports are atomic and allow up to 5,000 rows and 200 columns. Common 
 | DELETE | `/api/v1/attendance/settings/projects/{projectId}` | `ATTENDANCE_MANAGE` |  |
 | PUT | `/api/v1/attendance/settings/projects/{projectId}` | `ATTENDANCE_MANAGE` |  |
 | GET | `/api/v1/attendance/summary` | authenticated | Attendance dashboard (scoped): logged in, active, on break, idle, missing logouts, compliance, live status |
+
+## Workforce planning
+
+Roster endpoints use ERP project scope and the existing user directory and project memberships. Imports accept CSV, XLS, or XLSX files with `employee_id,date,shift` columns; dates must be `YYYY-MM-DD` and belong to the requested `period` (`YYYY-MM`). Draft creation populates active project employees across the requested dates. Cell updates require `expectedVersion`; stale concurrent edits return `409 Conflict`. Attendance reconciliation reads existing `attendance_sessions`; it does not edit attendance.
+
+| Method | Path | Access | Description |
+|---|---|---|---|
+| GET | `/api/v1/workforce/projects` | `PROJECT_READ` | List active projects visible to the caller |
+| GET | `/api/v1/workforce/projects/{projectId}/rosters` | `PROJECT_READ` | List roster versions for a visible project |
+| GET | `/api/v1/workforce/projects/{projectId}/employees` | `PROJECT_READ` | Active project employees for roster population |
+| GET | `/api/v1/workforce/projects/{projectId}/requirements` | `PROJECT_READ` | Project shift coverage requirements |
+| PUT | `/api/v1/workforce/projects/{projectId}/requirements` | `PROJECT_WRITE` | Create or update minimum staffing, leader and skill rules |
+| POST | `/api/v1/workforce/rosters` | `PROJECT_WRITE` | Create a populated draft (`MANUAL`, `BLANK`, `DUPLICATE`, or `AUTO`); duplicate requests include `sourceRosterId` |
+| POST | `/api/v1/workforce/rosters/import` | `PROJECT_WRITE` | Multipart fields `projectId`, `period`, and `file`; imports and validates up to 20,000 entries |
+| GET | `/api/v1/workforce/rosters/{rosterId}` | `PROJECT_READ` | Read roster metadata |
+| GET | `/api/v1/workforce/rosters/{rosterId}/entries` | `PROJECT_READ` | Read roster entries |
+| PUT | `/api/v1/workforce/rosters/{rosterId}/cells` | `PROJECT_WRITE` | Optimistic-version single cell update; body includes `entryId`, `expectedVersion`, `shift`, optional `reason` |
+| PUT | `/api/v1/workforce/rosters/{rosterId}/cells/bulk` | `PROJECT_WRITE` | Atomic optimistic-version update for selected cells |
+| POST | `/api/v1/workforce/rosters/{rosterId}/generate` | `PROJECT_WRITE` | Rule-based proposed schedule and staffing-shortage list |
+| GET | `/api/v1/workforce/rosters/{rosterId}/validation` | `PROJECT_READ` | Check employee status, project membership, shift code, duplicate days, overlaps, rest, hours and consecutive-day limits |
+| POST | `/api/v1/workforce/rosters/{rosterId}/submit` | `PROJECT_WRITE` | Validate and submit for approval |
+| POST | `/api/v1/workforce/rosters/{rosterId}/approve` | `PROJECT_WRITE` (Super Admin) | Approve a submitted roster with a reason |
+| POST | `/api/v1/workforce/rosters/{rosterId}/reject` | `PROJECT_WRITE` (Super Admin) | Reject a submitted roster with a reason |
+| POST | `/api/v1/workforce/rosters/{rosterId}/publish` | `PROJECT_WRITE` | Publish a validated roster, honoring configured approval requirements; stores a historical snapshot |
+| GET | `/api/v1/workforce/rosters/{rosterId}/history` | `PROJECT_READ` | Read immutable published snapshots |
+| GET | `/api/v1/workforce/rosters/{rosterId}/attendance` | `ATTENDANCE_REPORT_VIEW` | Reconcile scheduled shifts with existing attendance sessions |
+| GET | `/api/v1/workforce/my-roster` | `ATTENDANCE_SELF` | List the caller's published shifts |
+| GET | `/api/v1/workforce/requests/me` | `ATTENDANCE_SELF` | List the caller's roster correction, availability and swap requests |
+| POST | `/api/v1/workforce/requests` | `ATTENDANCE_SELF` | Submit a correction, availability or shift-swap request for approval |
+| GET | `/api/v1/workforce/requests/pending` | `PROJECT_WRITE` (Super Admin) | List pending roster requests |
+| POST | `/api/v1/workforce/requests/{requestId}/{approve\|reject}` | `PROJECT_WRITE` (Super Admin) | Decide a roster request with a reason |
+| GET | `/api/v1/workforce/shift-types` | `PROJECT_READ` | List roster shift codes |
+| PUT | `/api/v1/workforce/shift-types` | `PROJECT_WRITE` | Create or update a shift code and its optional start/end times |
+| GET | `/api/v1/workforce/configuration` | `SETTINGS_MANAGE` | Read planner configuration |
+| PUT | `/api/v1/workforce/configuration` | `SETTINGS_MANAGE` (Super Admin) | Save server-enforced planner limits, approval policy and timezone |

@@ -4,6 +4,7 @@ import com.suma.attendance.AttendanceMaintenanceService;
 import com.suma.attendance.AttendanceSettingsService;
 import com.suma.attendance.MonthlyReportService;
 import com.suma.notification.EmailDeliveryService;
+import com.suma.report.ReportEmailService;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -22,22 +23,33 @@ public class ScheduledJobs {
     private final AttendanceMaintenanceService attendance;
     private final MonthlyReportService monthly;
     private final EmailDeliveryService email;
+    private final ReportEmailService reportEmail;
     private final AttendanceSettingsService settings;
     private final RetentionService retention;
     private final com.suma.ticket.SlaMonitorService slaMonitor;
     private final com.suma.integration.IntegrationService integrations;
+    private final com.suma.auth.TrustCenterService trust;
 
     public ScheduledJobs(JobRunner runner, AttendanceMaintenanceService attendance, MonthlyReportService monthly,
-                         EmailDeliveryService email, AttendanceSettingsService settings, RetentionService retention,
-                         com.suma.ticket.SlaMonitorService slaMonitor, com.suma.integration.IntegrationService integrations) {
+                         EmailDeliveryService email, ReportEmailService reportEmail, AttendanceSettingsService settings, RetentionService retention,
+                         com.suma.ticket.SlaMonitorService slaMonitor, com.suma.integration.IntegrationService integrations,
+                         com.suma.auth.TrustCenterService trust) {
         this.runner = runner;
         this.attendance = attendance;
         this.monthly = monthly;
         this.email = email;
+        this.reportEmail = reportEmail;
         this.settings = settings;
         this.retention = retention;
         this.slaMonitor = slaMonitor;
         this.integrations = integrations;
+        this.trust = trust;
+    }
+
+    @Scheduled(cron = "0 30 3 * * *", zone = "UTC")
+    @SchedulerLock(name = "trust-center-retention", lockAtMostFor = "PT15M")
+    public void trustRetention() {
+        runner.run("trust-center-retention", () -> { trust.purgeExpired(); return 1; });
     }
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 120_000)
@@ -93,6 +105,12 @@ public class ScheduledJobs {
     public void emailDelivery() {
         email.setBaseBackoff(Duration.ofMinutes(settings.global().getEmailRetryBackoffMinutes()));
         runner.run("email-delivery", () -> email.processDue(25));
+    }
+
+    @Scheduled(cron = "0 0 * * * *", zone = "UTC")
+    @SchedulerLock(name = "operational-report-email", lockAtMostFor = "PT30M")
+    public void operationalReportEmail() {
+        runner.run("operational-report-email", reportEmail::runScheduled);
     }
 
     @Scheduled(cron = "0 15 3 * * *", zone = "UTC")

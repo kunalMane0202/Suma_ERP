@@ -25,6 +25,7 @@ import java.time.Duration;
 public class AuthController {
     static final String REFRESH_COOKIE = "suma_rt";
     static final String PROFILE_COOKIE = "suma_browser";
+    private static final String TRUST_COOKIE = "suma_trusted";
     private static final String COOKIE_PATH = "/api/v1/auth";
     private final AuthService auth;
     private final ClientIpResolver ipResolver;
@@ -32,38 +33,82 @@ public class AuthController {
     private final UserRepository users;
     private final boolean secureCookie;
     private final long accessTtlSeconds;
+    private final TrustAuthentication trust;
+    private final java.util.List<String> browserOrigins;
 
     public AuthController(AuthService auth, ClientIpResolver ipResolver, ProfileService profiles, UserRepository users,
-                          SumaProperties props) {
+                          SumaProperties props, TrustAuthentication trust) {
         this.auth = auth;
         this.ipResolver = ipResolver;
         this.profiles = profiles;
         this.users = users;
         this.secureCookie = props.cookieSecure();
         this.accessTtlSeconds = props.jwt().accessTtlMinutes() * 60;
+        this.trust = trust;
+        this.browserOrigins = props.corsOrigins();
     }
 
     @PostMapping("/login")
     @Operation(summary = "Authenticate with username/email and password", description = "Returns an access token; the refresh token is set as an HttpOnly cookie. Every attempt is recorded with source IP.")
-    public ResponseEntity<AuthDtos.TokenResponse> login(@Valid @RequestBody AuthDtos.LoginRequest req, HttpServletRequest http,
-                @CookieValue(name = PROFILE_COOKIE, required = false) String previousProfile) {
+    public ResponseEntity<?> login(@Valid @RequestBody AuthDtos.LoginRequest req, HttpServletRequest http,
+            @CookieValue(name = PROFILE_COOKIE, required = false) String previousProfile,
+            jakarta.servlet.http.HttpServletResponse response,
+                                   @CookieValue(name = TRUST_COOKIE, required = false) String device) {
+        checkCookieOrigin(http);
         String profile = BrowserProfile.token(previousProfile);
-        AuthService.LoginResult r = auth.login(req, ipResolver.clientInfo(http), profile);
-        ResponseCookie browserCookie = ResponseCookie.from(PROFILE_COOKIE, profile).httpOnly(true).secure(secureCookie)
-                .sameSite("Strict").path(COOKIE_PATH + "/login").maxAge(Duration.ofDays(365)).build();
-        return withCookie(r, browserCookie);
+        var result = auth.login(req, ipResolver.clientInfo(http), device, profile);
+        response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(PROFILE_COOKIE, profile)
+                .httpOnly(true).secure(secureCookie).sameSite("Strict").path(COOKIE_PATH)
+                .maxAge(Duration.ofDays(365)).build().toString());
+        return signIn(result);
+    }
+
+    @PostMapping("/verify")
+    public ResponseEntity<?> verify(@Valid @RequestBody AuthDtos.VerificationRequest req, HttpServletRequest http,
+            @CookieValue(name = PROFILE_COOKIE, required = false) String previousProfile,
+            jakarta.servlet.http.HttpServletResponse response) {
+        checkCookieOrigin(http);
+        String profile = BrowserProfile.token(previousProfile);
+        var result = auth.verify(req, ipResolver.clientInfo(http), profile);
+        response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(PROFILE_COOKIE, profile)
+                .httpOnly(true).secure(secureCookie).sameSite("Strict").path(COOKIE_PATH)
+                .maxAge(Duration.ofDays(365)).build().toString());
+        return signIn(result);
+    }
+
+    @PostMapping("/step-up")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    public void stepUp(@Valid @RequestBody AuthDtos.FactorRequest req, HttpServletRequest http) {
+        trust.stepUp(CurrentUser.get(), req.code(), ipResolver.clientInfo(http).ip());
+    }
+
+    @PostMapping("/enroll-authenticator")
+    public ResponseEntity<TrustAuthentication.ChallengeResponse> enroll(@Valid @RequestBody AuthDtos.FactorRequest req,
+                                                                        HttpServletRequest http) {
+        return ResponseEntity.status(202).header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(auth.enrollAuthenticator(CurrentUser.id(), req.code(), ipResolver.clientInfo(http)));
+    }
+
+    @DeleteMapping("/sessions/{id}")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    public void endSession(@PathVariable java.util.UUID id) {
+        AuthUser user = CurrentUser.get();
+        if (!id.equals(user.sessionId())) trust.requireRecentForEnrolled(user.id(), user.sessionId());
+        auth.endOwnSession(user.id(), id);
     }
 
     @PostMapping("/refresh")
     @Operation(summary = "Rotate refresh token and obtain a new access token")
     public ResponseEntity<AuthDtos.TokenResponse> refresh(@CookieValue(name = REFRESH_COOKIE, required = false) String rt, HttpServletRequest http) {
+        checkCookieOrigin(http);
         return withCookie(auth.refresh(rt, ipResolver.clientInfo(http)));
     }
 
     @PostMapping("/logout")
     @Operation(summary = "End the current session (idempotent). source=BROWSER_UNLOAD for best-effort tab-close beacons.")
     public ResponseEntity<Void> logout(@CookieValue(name = REFRESH_COOKIE, required = false) String rt,
-                                       @RequestParam(name = "source", required = false) String source) {
+                                       @RequestParam(name = "source", required = false) String source, HttpServletRequest http) {
+        checkCookieOrigin(http);
         AuthUser u = CurrentUser.orNull();
         String src = "BROWSER_UNLOAD".equals(source) ? "BROWSER_UNLOAD" : "USER_LOGOUT";
         auth.logout(rt, u == null ? null : u.sessionId(), src);
@@ -109,8 +154,35 @@ public class AuthController {
         return response.body(new AuthDtos.TokenResponse(r.accessToken(), accessTtlSeconds, r.me()));
     }
 
+    private ResponseEntity<?> signIn(AuthService.SignIn result) {
+        if (result.challenge() != null) {
+            return ResponseEntity.status(202).header(HttpHeaders.CACHE_CONTROL, "no-store").body(result.challenge());
+        }
+        if (result.verification() == null) return withCookie(result.credentials());
+        var verified = result.verification();
+        var r = result.credentials();
+        var response = ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header(HttpHeaders.SET_COOKIE, cookie(r.refreshToken(), r.refreshTtl()).toString());
+        if (verified.deviceToken() != null) {
+            response.header(HttpHeaders.SET_COOKIE, ResponseCookie.from(TRUST_COOKIE, verified.deviceToken())
+                    .httpOnly(true).secure(secureCookie).sameSite("Strict").path(COOKIE_PATH)
+                    .maxAge(verified.deviceTtl()).build().toString());
+        }
+        return response.body(java.util.Map.of("accessToken", r.accessToken(), "expiresInSeconds", accessTtlSeconds,
+                "user", r.me(), "recoveryCodes", verified.recoveryCodes()));
+    }
+
     private ResponseCookie cookie(String value, Duration maxAge) {
         return ResponseCookie.from(REFRESH_COOKIE, value).httpOnly(true).secure(secureCookie).sameSite("Strict")
                 .path(COOKIE_PATH).maxAge(maxAge).build();
+    }
+
+    private void checkCookieOrigin(HttpServletRequest request) {
+        String origin = request.getHeader("Origin");
+        String site = request.getHeader("Sec-Fetch-Site");
+        if ("same-origin".equals(site)) return;
+        if (origin != null && browserOrigins.contains(origin)) return;
+        if (origin == null && site == null) return;
+        throw ApiException.forbidden("This site is not permitted to change the sign-in session");
     }
 }

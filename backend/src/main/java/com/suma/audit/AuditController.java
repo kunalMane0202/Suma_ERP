@@ -20,9 +20,11 @@ import java.util.UUID;
 @Tag(name = "Audit")
 public class AuditController {
     private final AuditLogRepository repo;
+    private final com.suma.security.AccessScopeService scope;
 
-    public AuditController(AuditLogRepository repo) {
+    public AuditController(AuditLogRepository repo, com.suma.security.AccessScopeService scope) {
         this.repo = repo;
+        this.scope = scope;
     }
 
     @GetMapping
@@ -32,8 +34,10 @@ public class AuditController {
                                        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
                                        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
                                        @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size) {
+        var projects = scope.visibleProjectIds(com.suma.security.CurrentUser.get());
         Specification<AuditLog> spec = (root, q, cb) -> {
             List<Predicate> ps = new ArrayList<>();
+            if (projects != null) ps.add(projects.isEmpty() ? cb.disjunction() : root.get("projectId").in(projects));
             if (action != null && !action.isBlank()) ps.add(cb.like(root.get("action"), "%" + action.toUpperCase() + "%"));
             if (entityType != null && !entityType.isBlank()) ps.add(cb.equal(root.get("entityType"), entityType));
             if (entityId != null && !entityId.isBlank()) ps.add(cb.equal(root.get("entityId"), entityId));

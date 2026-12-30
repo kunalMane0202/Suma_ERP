@@ -21,6 +21,7 @@ import { api, download, errorMessage } from '@/services/api';
 import { CHART, SERIES, tooltipStyle } from '@/utils/chart';
 import { dateTime, relative, titleCase } from '@/utils/format';
 import type { Page } from '@/types/api';
+import { SignInsPanel } from './SignInsPanel';
 
 interface Dashboard {
   since: string; successfulLogins: number; failedLogins: number; unknownUserAttempts: number; unauthenticatedRequests: number; accessDenied: number;
@@ -28,7 +29,6 @@ interface Dashboard {
   repeatedFailures: { ip: string; attempts: number; lastAttempt: string }[]; trend: { bucket: string; success: number; failed: number }[];
   failureCategories: { category: string; count: number }[]; topIps: { ip: string; events: number; failures: number; anonymous: number; last_seen: string }[];
 }
-interface LoginRow { id: string; userName?: string; usernameAttempted?: string; success: boolean; failureCategory?: string; ipAddress: string; ipVersion: number; device?: string; browser?: string; attemptCount: number; suspicious: boolean; suspiciousReasons?: string; createdAt: string; correlationId?: string }
 interface AnonRow { id: string; ipAddress: string; ipVersion: number; httpMethod: string; endpoint: string; category: string; statusCode: number; username?: string; userAgent?: string; createdAt: string; correlationId?: string }
 interface IpRow { id: string; ipAddress: string; ipVersion: number; userId?: string; activityType: string; details?: string; createdAt: string }
 interface SessionRow { id: string; userId: string; userName?: string; employeeCode?: string; role?: string; status: string; ipAddress?: string; lastIp?: string; ipChanged: boolean; device?: string; browser?: string; createdAt: string; lastSeenAt: string; expiresAt: string; endedReason?: string }
@@ -38,6 +38,11 @@ const catTone: Record<string, BadgeTone> = { UNKNOWN_USER: 'violet', INVALID_CRE
   MISSING_AUTH: 'neutral', INVALID_TOKEN: 'amber', EXPIRED_SESSION: 'neutral', ACCESS_DENIED: 'red', REVOKED_SESSION: 'amber' };
 
 export default function SecurityPage() {
+  const { can } = useAuth();
+  if (!can('SECURITY_VIEW')) return <>
+    <PageHeader title="My sign-ins" description="Review sign-in attempts, browser devices, and sessions for your account." />
+    <SignInsPanel />
+  </>;
   return (
     <>
       <PageHeader title="Login security & IP activity" description="Successful, failed, unknown-user and unauthenticated access with source IP addresses. Times are stored in UTC and shown in your local time. Approximate IP location is not proof of physical location." />
@@ -47,7 +52,7 @@ export default function SecurityPage() {
           <TabsTrigger value="ip">IP activity</TabsTrigger><TabsTrigger value="sessions">Active sessions</TabsTrigger><TabsTrigger value="rules">IP rules</TabsTrigger>
         </TabsList>
         <TabsContent value="overview"><Overview /></TabsContent>
-        <TabsContent value="logins"><Logins /></TabsContent>
+        <TabsContent value="logins"><SignInsPanel /></TabsContent>
         <TabsContent value="anonymous"><Anonymous /></TabsContent>
         <TabsContent value="ip"><IpActivity /></TabsContent>
         <TabsContent value="sessions"><Sessions /></TabsContent>
@@ -164,43 +169,6 @@ function toParams(f: Record<string, string>) {
   if (f.fromLocal) p.from = new Date(f.fromLocal).toISOString();
   if (f.toLocal) p.to = new Date(f.toLocal).toISOString();
   return p;
-}
-
-function Logins() {
-  const [f, setF] = useState<Record<string, string>>({});
-  const [page, setPage] = useState(0);
-  const [mode, setMode] = useState<'all' | 'failed' | 'suspicious'>('all');
-  const url = mode === 'failed' ? '/security/failed-logins' : mode === 'suspicious' ? '/security/suspicious-activity' : '/security/login-activity';
-  const { data, error, loading, reload } = useApi<Page<LoginRow>>(url, { ...toParams(f), page, size: 50 });
-  return (
-    <Card>
-      <FilterBar f={f} setF={(x) => { setPage(0); setF(x); }} exportType={mode === 'failed' ? 'failed' : 'logins'} extra={<>
-        <Input className="w-44 rounded-full" placeholder="Username" aria-label="Filter by username" value={f.username ?? ''} onChange={(e) => setF({ ...f, username: e.target.value })} />
-        <NativeSelect aria-label="Result" className="w-40 rounded-full" value={mode} onChange={(e) => { setPage(0); setMode(e.target.value as typeof mode); }}>
-          <option value="all">All attempts</option><option value="failed">Failed only</option><option value="suspicious">Suspicious only</option>
-        </NativeSelect></>} />
-      {error && <div className="p-4"><ErrorState message={error} onRetry={reload} /></div>}
-      {loading && !data ? <TableSkeleton /> : data && (data.content.length === 0 ? <EmptyState title="No sign-in attempts match" /> : (
-        <>
-          <Table>
-            <THead><TR><TH>When</TH><TH>User / attempted</TH><TH>Result</TH><TH>IP address</TH><TH>Device</TH><TH>Indicators</TH></TR></THead>
-            <TBody>{data.content.map((l) => (
-              <TR key={l.id}>
-                <TD className="num whitespace-nowrap text-xs">{dateTime(l.createdAt)}</TD>
-                <TD><div className="flex items-center gap-3"><span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${l.success ? 'bg-ok/10 text-ok' : l.suspicious ? 'bg-breach/10 text-breach' : 'bg-warn/15 text-warn'}`}>{l.success ? <ShieldCheck className="h-4 w-4" /> : l.suspicious ? <ShieldAlert className="h-4 w-4" /> : <ShieldX className="h-4 w-4" />}</span>
-                  <div><p className="font-medium">{l.userName ?? <span className="text-muted-foreground">unknown</span>}</p><p className="text-xs text-muted-foreground">{l.usernameAttempted}</p></div></div></TD>
-                <TD>{l.success ? <Badge tone="green">Success</Badge> : <Badge tone={catTone[l.failureCategory ?? ''] ?? 'red'}>{titleCase(l.failureCategory)}</Badge>}{!l.success && l.attemptCount > 1 && <p className="mt-0.5 text-xs text-muted-foreground">attempt {l.attemptCount}</p>}</TD>
-                <TD><span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]">{l.ipAddress}</span><span className="ml-1 text-[11px] text-muted-foreground">v{l.ipVersion}</span></TD>
-                <TD className="text-xs">{l.browser} · {l.device}</TD>
-                <TD>{l.suspicious && <Badge tone="red">Suspicious</Badge>}{l.suspiciousReasons && <p className="mt-0.5 text-xs text-muted-foreground">{l.suspiciousReasons.split(',').map(titleCase).join(', ')}</p>}</TD>
-              </TR>
-            ))}</TBody>
-          </Table>
-          <Pagination page={data.page} totalPages={data.totalPages} total={data.totalElements} onPage={setPage} />
-        </>
-      ))}
-    </Card>
-  );
 }
 
 function Anonymous() {

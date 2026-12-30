@@ -1,7 +1,8 @@
 # SUMA Tracking Tool
 
 Enterprise ITSM platform: tickets and SLA management for client projects, workforce attendance and break monitoring with
-in-app inactivity prompts, automated monthly attendance reports to Project Leads, and login security / IP activity monitoring.
+in-app inactivity prompts, automated monthly attendance reports to Project Leads, on-demand and scheduled operational
+report emails, and login security / IP activity monitoring.
 
 | Layer | Technology |
 |---|---|
@@ -31,6 +32,14 @@ cd frontend && npm install && npm run dev
 
 Sign in as `admin` / `Admin@12345` (development default — set `SUMA_ADMIN_PASSWORD` everywhere else).
 With demo data, other accounts use password `Password@123`: `manager`, `tl.arjun`, `tl.sara`, `lead.kiran` (Project Lead), `l1.neha`, `l2.vikram`, `l3.omar`.
+
+Workforce planning is available inside the ERP at **Workforce → Roster planning**; it uses the portal's JWT session, project permissions, employee directory, project memberships and attendance records. Create a draft for a selected project and date range to prepopulate active assigned employees, edit the date grid with version-checked autosaves, bulk-assign shifts, duplicate a previous roster, or use the rule-based generator. Existing CSV/Excel imports remain available. Configure staffing requirements from the **Shift types** section and scheduling limits/approval policy under **Settings → Roster Builder**. Approval is configurable; by default existing direct publication is preserved. The default reporting timezone is Asia/Kolkata.
+
+The backend validates active employee/project membership, shift codes, duplicate days, overlapping assignments, rest periods, consecutive days and weekly hours before publication. Published rosters are snapshotted and later edits must be made as a new draft revision. Attendance reconciliation reads ERP attendance sessions and does not change attendance.
+
+### Workforce planner limitations
+
+Employee self-service includes published-shift viewing and correction requests. The current portal does not yet include a self-service shift-swap/availability UI, an administrator request inbox, drag-and-drop/clipboard/fill/undo editing, full-screen mode, a template authoring/import wizard, PDF/XLSX exports, or automatic email delivery. Recurring schedules and per-employee skills/availability/leave entry screens are also not exposed yet. The API accepts swap and availability requests for authorized clients. The rule-based generator uses configured project coverage, existing employee skills/availability/leaves where populated, weekly offs, leader designation, fairness, consecutive-day, weekly-hours and rest limits; it is not an optimization solver and reports staffing shortfalls for manual resolution. Configure schedules only after reviewing the generated draft.
 
 ## Docker Compose
 

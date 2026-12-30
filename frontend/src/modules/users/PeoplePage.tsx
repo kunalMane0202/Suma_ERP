@@ -57,6 +57,7 @@ const approveSchema = z.object({
   employeeCode: z.string().trim().min(2).max(40).regex(/^[A-Za-z0-9_-]+$/, 'Letters, numbers, - and _ only'),
   username: z.string().trim().min(3).max(80).regex(/^[A-Za-z0-9._-]+$/, 'Letters, numbers, . - _ only'),
   role: z.enum(['ADMIN', 'MANAGER', 'TEAM_LEADER', 'L1', 'L2', 'L3']),
+  hrVerified: z.boolean().refine((checked) => checked, 'Confirm that you verified the HR record'),
 });
 type ApproveForm = z.infer<typeof approveSchema>;
 
@@ -65,9 +66,9 @@ function AccountRequests() {
   const [reviewing, setReviewing] = useState<AccountRequestRow | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm<ApproveForm>({
-    resolver: zodResolver(approveSchema), defaultValues: { employeeCode: '', username: '', role: 'L1' },
+    resolver: zodResolver(approveSchema), defaultValues: { employeeCode: '', username: '', role: 'L1', hrVerified: false },
   });
-  useEffect(() => { reset({ employeeCode: '', username: '', role: 'L1' }); }, [reviewing, reset]);
+  useEffect(() => { reset({ employeeCode: '', username: '', role: 'L1', hrVerified: false }); }, [reviewing, reset]);
 
   const approve = async (value: ApproveForm) => {
     if (!reviewing) return;
@@ -128,6 +129,12 @@ function AccountRequests() {
           <Field label="Role" htmlFor="request-role">
             <NativeSelect id="request-role" {...register('role')}>{['ADMIN', 'MANAGER', 'TEAM_LEADER', 'L1', 'L2', 'L3'].map((role) => <option key={role} value={role}>{titleCase(role)}</option>)}</NativeSelect>
           </Field>
+          <div className="space-y-1 sm:col-span-2">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" {...register('hrVerified')} /> I matched this employee code and work email to an HR-approved record.
+            </label>
+            {errors.hrVerified && <p role="alert" className="text-xs text-breach">{errors.hrVerified.message}</p>}
+          </div>
         </form>
       </Dialog>
     </>

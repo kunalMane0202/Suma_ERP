@@ -121,7 +121,7 @@ public class TicketLogImportService {
             if (status != null) tickets.applyImportedStatus(ticket, status, me.id());
             tickets.updateImportedFields(ticket, extraFields(table.headers(), row, mapping, externalNumber,
                     validReporterEmail, truncatedTitle ? originalTitle : null), me.id());
-            audit.log("TICKET_LOG_IMPORTED", "Ticket", ticket.getId(), "External ticket " + externalNumber);
+            audit.logProject(ticket.getProjectId(), "TICKET_LOG_IMPORTED", "Ticket", ticket.getId(), "External ticket " + externalNumber);
             if (isCreated) created++;
             results.add(new TicketLogImportDtos.RowResult(ticket.getId(), ticket.getTicketNumber(), externalNumber,
                     ticket.getTitle(), ticket.getStatus(), ticket.getPriority(), project.getCode(), isCreated));

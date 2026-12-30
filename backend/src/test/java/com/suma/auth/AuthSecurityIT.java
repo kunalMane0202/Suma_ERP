@@ -104,6 +104,27 @@ class AuthSecurityIT extends IntegrationTest {
     }
 
     @Test
+    void personalSecurityActivityReturnsObservedIpAndOnlyOwnSignIns() throws Exception {
+        User currentUser = createUser("L1");
+        Session currentSession = login(currentUser.getUsername(), PASSWORD, "198.51.100.33");
+        login(createUser("L2").getUsername(), PASSWORD, "203.0.113.44");
+
+        mvc.perform(auth(get("/api/v1/security/my-activity").with(r -> {
+                    r.setRemoteAddr("192.0.2.10");
+                    return r;
+                }), currentSession))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.observedIp").value("192.0.2.10"))
+                .andExpect(jsonPath("$.source").value("Server-observed connection"))
+                .andExpect(jsonPath("$.history.length()").value(1))
+                .andExpect(jsonPath("$.history[0].ipAddress").value("198.51.100.33"))
+                .andExpect(jsonPath("$.history[0].usernameAttempted").value(currentUser.getUsername()));
+
+        mvc.perform(get("/api/v1/security/my-activity"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void forwardedForOnlyTrustedFromConfiguredProxies() throws Exception {
         User u = createUser("L1");
         mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).header("X-Forwarded-For", "6.6.6.6")

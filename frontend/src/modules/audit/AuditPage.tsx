@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { TableSkeleton } from '@/components/ui/skeleton';
 import { Avatar, EmptyState, ErrorState, PageHeader, Pagination } from '@/components/common';
 import { useApi } from '@/hooks/useApi';
-import { time, titleCase } from '@/utils/format';
+import { APP_TIME_ZONE, time, titleCase } from '@/utils/format';
 import type { Page } from '@/types/api';
 
 interface Row { id: string; actorUsername?: string; action: string; entityType?: string; entityId?: string; details?: string; ipAddress?: string; correlationId?: string; createdAt: string }
@@ -58,7 +58,13 @@ export default function AuditPage() {
 function groupByDay(rows: Row[]): [string, Row[]][] {
   const m = new Map<string, Row[]>();
   for (const r of rows) {
-    const k = new Date(r.createdAt).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const k = new Date(r.createdAt).toLocaleDateString(undefined, {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      timeZone: APP_TIME_ZONE,
+    });
     m.set(k, [...(m.get(k) ?? []), r]);
   }
   return [...m.entries()];

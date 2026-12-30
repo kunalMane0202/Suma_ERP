@@ -1,5 +1,6 @@
-import { Building2, Calendar, CalendarClock, CalendarDays, CalendarRange, Clock, Download, FileSpreadsheet, FolderKanban, Hourglass, Timer, Trophy, UsersRound } from 'lucide-react';
+import { Building2, Calendar, CalendarClock, CalendarDays, CalendarRange, Clock, Download, FileSpreadsheet, FolderKanban, Hourglass, Mail, Timer, Trophy, UsersRound } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { useState } from 'react';
 import { IconTile } from '@/components/layout';
 import { useUrlState } from '@/hooks/useUrlState';
 import { Link } from 'react-router-dom';
@@ -7,14 +8,15 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip as R
 import { toast } from 'sonner';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Input, NativeSelect } from '@/components/ui/input';
+import { Input, NativeSelect, Textarea } from '@/components/ui/input';
+import { Dialog } from '@/components/ui/dialog';
 import { Table, TBody, TD, TH, THead, TR } from '@/components/ui/table';
 import { TableSkeleton } from '@/components/ui/skeleton';
 import { EmptyState, ErrorState, PageHeader } from '@/components/common';
 import { useApi } from '@/hooks/useApi';
 import { useLookups } from '@/hooks/useLookups';
 import { useAuth } from '@/contexts/AuthContext';
-import { download, errorMessage } from '@/services/api';
+import { api, download, errorMessage } from '@/services/api';
 import { CHART, SERIES, ageingColors, tooltipStyle } from '@/utils/chart';
 import { useTheme } from '@/contexts/ThemeContext';
 import { dateTime, isoDate } from '@/utils/format';
@@ -35,11 +37,15 @@ const TYPES: { key: string; label: string; description: string; chart?: { x: str
 ];
 
 interface Report { type: string; title: string; from: string; to: string; columns: string[]; rows: Record<string, unknown>[] }
+interface EmailQueueResult { queued: number; attachmentName: string }
 const label = (c: string) => c.replace(/([A-Z])/g, ' $1').replace(/^lt24h$/, '< 24h').replace(/^d(\d+)to(\d+)$/, '$1–$2 days').replace(/^gt14d$/, '> 14 days').replace(/^./, (x) => x.toUpperCase());
 
 export default function ReportsPage() {
   const age = ageingColors(useTheme().theme === 'DARK');
   const { can, user } = useAuth();
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [emailRecipients, setEmailRecipients] = useState('');
+  const [emailSending, setEmailSending] = useState(false);
   const lk = useLookups();
   const [type, setType] = useUrlState('report', 'productivity');
   const [from, setFrom] = useUrlState('from');
@@ -50,6 +56,18 @@ export default function ReportsPage() {
   const { data, error, loading, reload } = useApi<Report>(canOps ? `/reports/${type}` : null, { from: from || undefined, to, projectId: projectId || undefined });
   const exp = async (format: string) => {
     try { await download(`/reports/${type}/export`, { format, from: from || undefined, to, projectId: projectId || undefined }); } catch (e) { toast.error(errorMessage(e)); }
+  };
+  const sendEmail = async () => {
+    setEmailSending(true);
+    try {
+      const { data: result } = await api.post<EmailQueueResult>(`/reports/${type}/email`, {
+        recipients: emailRecipients, from: from || null, to: to || null, projectId: projectId || null,
+      });
+      toast.success(`Report queued for ${result.queued} recipient${result.queued === 1 ? '' : 's'}`);
+      setEmailOpen(false);
+      setEmailRecipients('');
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setEmailSending(false); }
   };
   const fmt = (v: unknown) => (v == null ? '—' : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ? dateTime(v) : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v));
 
@@ -81,7 +99,7 @@ export default function ReportsPage() {
                   <Input type="date" aria-label="From" className="h-9 w-40 rounded-full text-xs" value={from} onChange={(e) => setFrom(e.target.value)} />
                   <Input type="date" aria-label="To" className="h-9 w-40 rounded-full text-xs" value={to} onChange={(e) => setTo(e.target.value)} />
                   {lk.projects.length > 0 && <NativeSelect aria-label="Project" className="h-9 w-44 rounded-full text-xs" value={projectId} onChange={(e) => setProjectId(e.target.value)}><option value="">All projects</option>{lk.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</NativeSelect>}
-                  {can('REPORT_EXPORT') && <><Button size="sm" variant="outline" onClick={() => exp('xlsx')}><FileSpreadsheet /> Excel</Button><Button size="sm" variant="outline" onClick={() => exp('csv')}><Download /> CSV</Button></>}
+                  {can('REPORT_EXPORT') && <><Button size="sm" variant="outline" onClick={() => exp('xlsx')}><FileSpreadsheet /> Excel</Button><Button size="sm" variant="outline" onClick={() => exp('csv')}><Download /> CSV</Button><Button size="sm" variant="outline" onClick={() => setEmailOpen(true)}><Mail /> Email</Button></>}
                 </div>
               </CardHeader>
               {data && data.rows.length > 0 && totals(data).length > 0 && (
@@ -118,6 +136,14 @@ export default function ReportsPage() {
           </div>
         </div>
       )}
+      <Dialog open={emailOpen} onOpenChange={setEmailOpen} title="Email this report"
+        description="The report will be attached as an Excel file. Leave recipients blank to use the defaults saved in Configuration → System."
+        footer={<><Button variant="outline" onClick={() => setEmailOpen(false)}>Cancel</Button><Button onClick={sendEmail} loading={emailSending}><Mail /> Queue email</Button></>}>
+        <label htmlFor="report-recipients" className="mb-1.5 block text-sm font-medium">Recipients</label>
+        <Textarea id="report-recipients" rows={3} value={emailRecipients} onChange={(e) => setEmailRecipients(e.target.value)}
+          placeholder="person@example.com, another@example.com" />
+        <p className="mt-2 text-xs text-muted-foreground">Separate multiple addresses with commas or new lines. Report dates and project filters are included.</p>
+      </Dialog>
     </>
   );
 }

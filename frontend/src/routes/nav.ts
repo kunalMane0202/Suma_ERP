@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { BarChart3, BookOpen, Building2, CalendarClock, FolderKanban, Gauge, Plug, Settings, ShieldCheck, ScrollText, Ticket, Timer, Users, Workflow, Bell, UsersRound, Upload } from 'lucide-react';
+import { Activity, BarChart3, BookOpen, Building2, CalendarClock, CircleHelp, FolderKanban, Gauge, Plug, Settings, ShieldCheck, ScrollText, Ticket, Timer, Users, Workflow, Bell, UsersRound, Upload } from 'lucide-react';
 import type { Me } from '@/types/api';
 
 export interface NavItem { to: string; label: string; icon: LucideIcon; visible: (u: Me) => boolean }
@@ -15,6 +15,7 @@ export const NAV: NavGroup[] = [
       { to: '/tickets', label: 'Tickets', icon: Ticket, visible: (u) => has(u, 'TICKET_READ') },
       { to: '/ticket-log-import', label: 'Import ticket log', icon: Upload, visible: (u) => has(u, 'TICKET_CREATE') && has(u, 'TICKET_UPDATE') },
       { to: '/knowledge', label: 'Knowledge base', icon: BookOpen, visible: (u) => has(u, 'KB_READ') },
+      { to: '/help-support', label: 'Help & Support', icon: CircleHelp, visible: () => true },
       { to: '/notifications', label: 'Notifications', icon: Bell, visible: () => true },
     ],
   },
@@ -24,6 +25,8 @@ export const NAV: NavGroup[] = [
       { to: '/attendance', label: 'My attendance', icon: Timer, visible: (u) => has(u, 'ATTENDANCE_SELF') },
       { to: '/attendance/team', label: 'Team attendance', icon: CalendarClock, visible: (u) => has(u, 'ATTENDANCE_TEAM_VIEW', 'ATTENDANCE_ORG_VIEW') || u.projectLead },
       { to: '/people', label: 'People & teams', icon: Users, visible: (u) => has(u, 'USER_READ', 'TEAM_READ') },
+      { to: '/workforce', label: 'Roster planning', icon: CalendarClock, visible: (u) => has(u, 'PROJECT_READ') },
+      { to: '/trust', label: 'Trust & Accountability', icon: ShieldCheck, visible: () => true },
     ],
   },
   {
@@ -33,6 +36,7 @@ export const NAV: NavGroup[] = [
       { to: '/projects', label: 'Projects', icon: FolderKanban, visible: (u) => has(u, 'PROJECT_READ') },
       { to: '/sla', label: 'SLA', icon: UsersRound, visible: (u) => has(u, 'SLA_READ') },
       { to: '/reports', label: 'Reports', icon: BarChart3, visible: (u) => has(u, 'REPORT_VIEW', 'ATTENDANCE_REPORT_VIEW') || u.projectLead },
+      { to: '/intelligence', label: 'Intelligence center', icon: Activity, visible: (u) => has(u, 'REPORT_VIEW') },
     ],
   },
   {

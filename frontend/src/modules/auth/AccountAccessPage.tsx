@@ -119,10 +119,26 @@ export function PasswordActionPage() {
   const [completed, setCompleted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<PasswordForm>({ resolver: zodResolver(passwordSchema) });
+  const [challenge, setChallenge] = useState<{ method: 'EMAIL_OTP' | 'TOTP' | 'NONE'; challengeId?: string } | null>(null);
+  const [code, setCode] = useState('');
+  const [requesting, setRequesting] = useState(false);
+  const requestVerification = async () => {
+    setError(null);
+    setRequesting(true);
+    try {
+      const { data } = await api.post<NonNullable<typeof challenge>>('/auth/password/challenge', { token });
+      setChallenge(data);
+      setCode('');
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setRequesting(false);
+    }
+  };
   const submit = async (value: PasswordForm) => {
     setError(null);
     try {
-      await api.post('/auth/password/complete', { token, newPassword: value.password });
+      await api.post('/auth/password/complete', { token, newPassword: value.password, challengeId: challenge?.challengeId, code });
       setCompleted(true);
     } catch (e) {
       setError(errorMessage(e));
@@ -138,8 +154,19 @@ export function PasswordActionPage() {
           <p role="status" className="rounded-xl bg-ok/10 p-4 text-sm text-foreground">Your password is set. You can now sign in.</p>
           <Button asChild className="w-full"><Link to="/login">Continue to sign in</Link></Button>
         </div>
+      ) : !challenge ? (
+        <div className="mt-6 space-y-4">
+          {error && <p role="alert" className="text-sm text-breach">{error}</p>}
+          <Button type="button" className="w-full" loading={requesting} onClick={() => void requestVerification()}>Continue to verification</Button>
+        </div>
       ) : (
         <form className="mt-6 space-y-4" onSubmit={handleSubmit(submit)} noValidate>
+          {challenge.method !== 'NONE' && <Field label={challenge.method === 'EMAIL_OTP' ? 'Email verification code' : 'Authenticator or recovery code'} htmlFor="password-code">
+            <Input id="password-code" value={code} onChange={(event) => setCode(event.target.value)}
+              autoComplete="one-time-code" maxLength={100} />
+          </Field>}
+          {challenge.method === 'EMAIL_OTP' &&
+            <Button type="button" variant="outline" loading={requesting} onClick={() => void requestVerification()}>Resend code</Button>}
           <Field label="New password" htmlFor="new-password" error={errors.password?.message}>
             <Input id="new-password" type="password" autoComplete="new-password" {...register('password')} />
           </Field>
@@ -147,7 +174,7 @@ export function PasswordActionPage() {
             <Input id="confirm-password" type="password" autoComplete="new-password" {...register('confirmPassword')} />
           </Field>
           {error && <p role="alert" className="rounded-xl bg-breach/10 px-3.5 py-2.5 text-sm text-breach">{error}</p>}
-          <Button type="submit" className="w-full" loading={isSubmitting}>Set password</Button>
+          <Button type="submit" className="w-full" disabled={challenge.method !== 'NONE' && !code.trim()} loading={isSubmitting}>Set password</Button>
         </form>
       )}
     </AccountPageFrame>

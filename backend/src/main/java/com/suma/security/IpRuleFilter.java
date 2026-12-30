@@ -41,6 +41,7 @@ public class IpRuleFilter extends OncePerRequestFilter {
         String ip = resolver.resolve(request);
         IpRuleService.Decision d = rules.evaluate(ip);
         if (d != IpRuleService.Decision.ALLOW) {
+            com.suma.ipmonitoring.SignInRequest.blocked("BLOCKED_IP");
             recorder.anonymousAccess(request, "BLOCKED_IP", 403, null, null);
             response.setStatus(403);
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);

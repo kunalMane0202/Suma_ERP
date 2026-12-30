@@ -6,8 +6,10 @@ This setup is intended for a demo or evaluation, not production. Render's free
 web service sleeps after 15 minutes without traffic, can take about a minute to
 wake, and has ephemeral storage. Uploaded files can be lost when it restarts.
 Email delivery also needs an SMTP provider; without one, queued messages are
-not delivered. Vercel's Hobby plan and Render's free services have usage and
-eligibility limits, so check the provider terms for your intended use.
+not delivered. Scheduled report emails can be delayed while a free backend is
+asleep; they are queued after the service next wakes. Vercel's Hobby plan and
+Render's free services have usage and eligibility limits, so check the provider
+terms for your intended use.
 
 1. Create a Neon Postgres project on the free plan in Singapore
    (`aws-ap-southeast-1`), and use its default branch.
@@ -26,6 +28,14 @@ eligibility limits, so check the provider terms for your intended use.
 5. After the Render health check passes, open the Vercel URL and sign in with
    `admin` and the `SUMA_ADMIN_PASSWORD` set for Render. Change that password
    after first sign-in.
+6. Configure an SMTP provider in Render with `SUMA_SMTP_HOST`, `SUMA_SMTP_PORT`,
+   `SUMA_SMTP_USER`, `SUMA_SMTP_PASSWORD`, `SUMA_SMTP_AUTH`,
+   `SUMA_SMTP_STARTTLS`, and `SUMA_MAIL_FROM`. Keep credentials in Render's
+   environment settings, not in source control.
+7. In Configuration → System, choose the report (such as Team report or
+   Productivity), set default recipients, and optionally select a daily,
+   weekly, or monthly email schedule. Manual report emails can also specify one
+   or more recipients from the Reports page.
 
 The Render Blueprint generates the JWT and encryption secrets. Keep the
 database password and administrator password in provider secret settings only;
@@ -99,6 +109,7 @@ Apply Flyway V12 and use the HTTPS portal with `SUMA_COOKIE_SECURE=true`. Each s
 | break-reminders | every minute | reminders, limit-exceeded alerts, follow-ups (once per sequence) |
 | daily-attendance-summary | hourly :20 | persist yesterday's summaries, notify exceptions; month summary at month end |
 | monthly-attendance-report | hourly :05 | on/after the 1st at the configured hour, generate last month's report per project (idempotent) |
+| operational-report-email | hourly :00 | queue configured daily, weekly, or monthly report emails once per completed period |
 | email-delivery | every minute | deliver queued email with exponential backoff |
 | sla-breach-detection | every minute | response/resolution breaches, percentage escalations |
 | ticket-pending-reminders | hourly :40 | pending-ticket reminders, auto-close resolved tickets |

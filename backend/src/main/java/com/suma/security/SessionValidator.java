@@ -28,12 +28,17 @@ public class SessionValidator {
     private final UserSessionRepository sessions;
     private final UserRepository users;
     private final Clock clock;
+    private final com.suma.auth.TrustAuthentication trust;
+    private final com.suma.ipmonitoring.SignInDevices devices;
     private final Map<UUID, Cached> cache = new ConcurrentHashMap<>();
 
-    public SessionValidator(UserSessionRepository sessions, UserRepository users, Clock clock) {
+    public SessionValidator(UserSessionRepository sessions, UserRepository users, Clock clock, com.suma.auth.TrustAuthentication trust,
+                            com.suma.ipmonitoring.SignInDevices devices) {
         this.sessions = sessions;
         this.users = users;
         this.clock = clock;
+        this.trust = trust;
+        this.devices = devices;
     }
 
     public enum Result { OK, REVOKED, EXPIRED, USER_INACTIVE }
@@ -60,6 +65,9 @@ public class SessionValidator {
         if (!session.isActive()) return new Validation(Result.REVOKED, null);
         User u = users.findById(userId).orElse(null);
         if (u == null || !u.isActive()) return new Validation(Result.USER_INACTIVE, null);
+        if (!trust.permitsSession(u, session.getAuthMethod()) || devices.blocked(userId, session.getBrowserDeviceId())) {
+            return new Validation(Result.REVOKED, null);
+        }
         Set<String> perms = u.getRole().getPermissions().stream().map(Permission::getCode).collect(Collectors.toUnmodifiableSet());
         return new Validation(Result.OK, new AuthUser(u.getId(), u.getUsername(), u.getRole().getCode(), sessionId, perms));
     }

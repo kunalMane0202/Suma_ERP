@@ -4,6 +4,7 @@ import com.suma.audit.AuditService;
 import com.suma.common.ApiException;
 import com.suma.notification.EmailTemplate;
 import com.suma.notification.EmailTemplateRepository;
+import com.suma.report.ReportEmailSettingsService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -26,12 +27,15 @@ public class SettingsController {
     private final EmailTemplateRepository templates;
     private final AuditService audit;
     private final JdbcTemplate jdbc;
+    private final ReportEmailSettingsService reportEmailSettings;
 
-    public SettingsController(SettingsService settings, EmailTemplateRepository templates, AuditService audit, JdbcTemplate jdbc) {
+    public SettingsController(SettingsService settings, EmailTemplateRepository templates, AuditService audit, JdbcTemplate jdbc,
+                              ReportEmailSettingsService reportEmailSettings) {
         this.settings = settings;
         this.templates = templates;
         this.audit = audit;
         this.jdbc = jdbc;
+        this.reportEmailSettings = reportEmailSettings;
     }
 
     @GetMapping
@@ -45,7 +49,31 @@ public class SettingsController {
     @PutMapping("/{key}")
     @PreAuthorize("hasAuthority('SETTINGS_MANAGE')")
     public SystemSetting update(@PathVariable String key, @Valid @RequestBody SettingUpdate u) {
+        if (key.startsWith("reports.email.")) {
+            throw ApiException.badRequest("Update report email options through /settings/report-email");
+        }
+        if (List.of("security.max_failed_logins", "security.lock_minutes", "retention.security_log_days",
+                "security.new_device_mfa", "security.device_approval_required", "security.signin_notifications").contains(key)) {
+            throw ApiException.badRequest("Update this setting from Login Security → Sign-ins → Sign-in policy");
+        }
         return settings.update(key, u.value());
+    }
+
+    public record ReportEmailUpdate(@NotNull @Size(max = 4000) String recipients,
+                                    @NotBlank @jakarta.validation.constraints.Pattern(regexp = "OFF|DAILY|WEEKLY|MONTHLY") String frequency,
+                                    @NotNull @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(23) Integer hourUtc,
+                                    @NotBlank @jakarta.validation.constraints.Pattern(regexp = "productivity|sla|pending|ageing|client|project|team|daily|weekly|monthly") String reportType) {}
+
+    @GetMapping("/report-email")
+    @PreAuthorize("hasAuthority('SETTINGS_MANAGE')")
+    public ReportEmailSettingsService.Config reportEmailSettings() {
+        return reportEmailSettings.get();
+    }
+
+    @PutMapping("/report-email")
+    @PreAuthorize("hasAuthority('SETTINGS_MANAGE')")
+    public ReportEmailSettingsService.Config reportEmailSettings(@Valid @RequestBody ReportEmailUpdate update) {
+        return reportEmailSettings.update(update.recipients(), update.frequency(), update.hourUtc(), update.reportType());
     }
 
     /** Reference data used by forms; available to any authenticated user. */

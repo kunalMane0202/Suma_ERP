@@ -28,16 +28,19 @@ public class EmailDeliveryService {
     private final ApplicationEventPublisher events;
     private final String from;
     private final Clock clock;
+    private final com.suma.integration.CredentialCipher cipher;
     private volatile Duration baseBackoff = Duration.ofMinutes(15);
 
     public EmailDeliveryService(EmailOutboxRepository outbox, JavaMailSender mailSender, TransactionTemplate tx,
-                                ApplicationEventPublisher events, SumaProperties props, Clock clock) {
+                                ApplicationEventPublisher events, SumaProperties props, Clock clock,
+                                com.suma.integration.CredentialCipher cipher) {
         this.outbox = outbox;
         this.mailSender = mailSender;
         this.tx = tx;
         this.events = events;
         this.from = props.mailFrom();
         this.clock = clock;
+        this.cipher = cipher;
     }
 
     public void setBaseBackoff(Duration d) { this.baseBackoff = d; }
@@ -60,6 +63,13 @@ public class EmailDeliveryService {
         EmailOutbox e = outbox.findById(id).orElse(null);
         if (e == null || "SENT".equals(e.getStatus()) || "FAILED".equals(e.getStatus())) return false;
         Instant now = Instant.now(clock);
+        boolean trustCode = "TrustVerification".equals(e.getRelatedType());
+        if (trustCode && !e.getCreatedAt().plusSeconds(300).isAfter(now)) {
+            e.setStatus("FAILED");
+            e.setBody("");
+            e.setLastError("Verification code expired");
+            return false;
+        }
         e.setAttempts(e.getAttempts() + 1);
         try {
             MimeMessage msg = mailSender.createMimeMessage();
@@ -68,7 +78,7 @@ public class EmailDeliveryService {
             h.setFrom(from);
             h.setTo(e.getRecipient());
             h.setSubject(e.getSubject());
-            h.setText(e.getBody(), false);
+            h.setText(trustCode ? cipher.decrypt(e.getBody()) : e.getBody(), false);
             if (multipart) {
                 h.addAttachment(e.getAttachmentName(), new ByteArrayResource(e.getAttachmentContent()), e.getAttachmentType());
             }
@@ -76,13 +86,15 @@ public class EmailDeliveryService {
             e.setStatus("SENT");
             e.setSentAt(now);
             e.setLastError(null);
-            if ("PasswordAction".equals(e.getRelatedType())) e.setBody("");
+            if (trustCode || "PasswordAction".equals(e.getRelatedType())) e.setBody("");
             log.info("Email {} sent to {}", e.getId(), mask(e.getRecipient()));
         } catch (Exception ex) {
-            String err = ex.getClass().getSimpleName() + ": " + (ex.getMessage() == null ? "" : ex.getMessage());
+            String err = trustCode ? "Verification email delivery failed"
+                    : ex.getClass().getSimpleName() + ": " + (ex.getMessage() == null ? "" : ex.getMessage());
             e.setLastError(err.length() > 1000 ? err.substring(0, 1000) : err);
             if (e.getAttempts() >= e.getMaxAttempts()) {
                 e.setStatus("FAILED");
+                if (trustCode) e.setBody("");
             } else {
                 e.setStatus("RETRYING");
                 long factor = 1L << Math.min(e.getAttempts() - 1, 6);

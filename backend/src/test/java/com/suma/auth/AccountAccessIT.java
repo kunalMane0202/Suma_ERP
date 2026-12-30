@@ -19,6 +19,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class AccountAccessIT extends IntegrationTest {
     private static final Pattern TOKEN_LINK = Pattern.compile("#token=([A-Za-z0-9_-]+)");
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.suma.integration.CredentialCipher cipher;
 
     @Test
     void registrationRequestIsIdempotentAndOnlyAnAdminCanReviewIt() throws Exception {
@@ -56,7 +58,7 @@ class AccountAccessIT extends IntegrationTest {
 
         mvc.perform(auth(post("/api/v1/account-requests/" + requestId + "/approve"), session)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"employeeCode\":\"A-" + suffix + "\",\"username\":\"approved-" + suffix + "\",\"role\":\"L1\"}"))
+                        .content("{\"employeeCode\":\"A-" + suffix + "\",\"username\":\"approved-" + suffix + "\",\"role\":\"L1\",\"hrVerified\":true}"))
                 .andExpect(status().isNoContent());
         UUID userId = jdbc.queryForObject("select id from users where email = ?", UUID.class, email);
         assertThat(jdbc.queryForObject("select status from users where id = ?", String.class, userId)).isEqualTo("INACTIVE");
@@ -67,7 +69,24 @@ class AccountAccessIT extends IntegrationTest {
         assertThat(storedHash).isNotEqualTo(setupToken);
 
         String firstPassword = "Initial-pass12";
-        completePassword(setupToken, firstPassword, "198.51.100.64").andExpect(status().isNoContent());
+        completePassword(setupToken, firstPassword, "198.51.100.64").andExpect(status().isUnauthorized());
+        var otp = mvc.perform(post("/api/v1/auth/password/challenge").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(java.util.Map.of("token", setupToken))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.method").value("EMAIL_OTP")).andReturn();
+        String challenge = json(otp).get("challengeId").asText();
+        String body = jdbc.queryForObject("select body from email_outbox where related_id = ? and related_type = 'TrustVerification'",
+                String.class, challenge);
+        Matcher digits = Pattern.compile("\\b[0-9]{6}\\b").matcher(cipher.decrypt(body));
+        assertThat(digits.find()).isTrue();
+        String code = digits.group();
+        assertThat(body).doesNotContain("Your SUMA account verification code");
+        mvc.perform(post("/api/v1/auth/password/challenge").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(java.util.Map.of("token", setupToken))))
+                .andExpect(status().isTooManyRequests());
+        mvc.perform(post("/api/v1/auth/password/complete").contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(java.util.Map.of("token", setupToken, "newPassword", firstPassword,
+                                "challengeId", challenge, "code", code))))
+                .andExpect(status().isNoContent());
         assertThat(jdbc.queryForObject("select status from users where id = ?", String.class, userId)).isEqualTo("ACTIVE");
         assertThat(encoder.matches(firstPassword, jdbc.queryForObject("select password_hash from users where id = ?", String.class, userId))).isTrue();
         completePassword(setupToken, firstPassword, "198.51.100.65").andExpect(status().isBadRequest());
@@ -97,6 +116,47 @@ class AccountAccessIT extends IntegrationTest {
         return mvc.perform(post("/api/v1/auth/password/complete").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"token\":\"" + token + "\",\"newPassword\":\"" + password + "\"}")
                 .with(r -> { r.setRemoteAddr(ip); return r; }));
+    }
+
+    @Test
+    void setupCodeExpiresAndConcurrentSubmissionsConsumeItOnce() throws Exception {
+        var employee = createUser("L1");
+        String invitation = "test-invitation-" + UUID.randomUUID();
+        jdbc.update("update users set status = 'INACTIVE' where id = ?", employee.getId());
+        jdbc.update("""
+                insert into password_action_tokens (id, user_id, token_hash, purpose, expires_at)
+                values (?, ?, ?, 'SETUP', ?)
+                """, UUID.randomUUID(), employee.getId(), AuthService.hash(invitation),
+                java.time.OffsetDateTime.now(clock).plusHours(1));
+        IssuedCode expired = issueCode(invitation);
+        clock.advance(java.time.Duration.ofMinutes(5));
+        completeSetup(invitation, expired).andExpect(status().isUnauthorized());
+        IssuedCode fresh = issueCode(invitation);
+        try (var worker = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = worker.submit(() -> completeSetup(invitation, fresh).andReturn().getResponse().getStatus());
+            var second = worker.submit(() -> completeSetup(invitation, fresh).andReturn().getResponse().getStatus());
+            assertThat(java.util.List.of(first.get(), second.get())).containsExactlyInAnyOrder(204, 400);
+        }
+    }
+
+    private record IssuedCode(String id, String code) {}
+
+    private IssuedCode issueCode(String invitation) throws Exception {
+        var response = mvc.perform(post("/api/v1/auth/password/challenge").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(java.util.Map.of("token", invitation))))
+                .andExpect(status().isOk()).andReturn();
+        String id = json(response).get("challengeId").asText();
+        String body = jdbc.queryForObject("select body from email_outbox where related_id = ? and related_type = 'TrustVerification'",
+                String.class, id);
+        Matcher digits = Pattern.compile("\\b[0-9]{6}\\b").matcher(cipher.decrypt(body));
+        assertThat(digits.find()).isTrue();
+        return new IssuedCode(id, digits.group());
+    }
+
+    private ResultActions completeSetup(String invitation, IssuedCode code) throws Exception {
+        return mvc.perform(post("/api/v1/auth/password/complete").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(java.util.Map.of("token", invitation, "newPassword", "Initial-pass12",
+                        "challengeId", code.id(), "code", code.code()))));
     }
 
     private String extractToken(String body) {

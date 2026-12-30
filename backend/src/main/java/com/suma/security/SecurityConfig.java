@@ -36,9 +36,12 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http, JwtService jwt, SessionValidator validator,
                                            SessionTouchService touch, IpRuleService ipRules, ClientIpResolver ipResolver,
-                                           SecurityEventRecorder recorder, ObjectMapper mapper) throws Exception {
+                                           SecurityEventRecorder recorder, ObjectMapper mapper,
+                                           com.suma.auth.LoginActivityService activity, com.suma.ipmonitoring.SignInDevices devices,
+                                           SumaProperties props) throws Exception {
         http
-                // Stateless bearer-token API; the refresh cookie is SameSite=Strict and path-scoped, so CSRF is not applicable.
+                // Auth cookie actions require a trusted browser origin in AuthController.
+                // Other authenticated mutations require the in-memory bearer token.
                 .csrf(c -> c.disable())
                 .cors(c -> {})
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -48,9 +51,10 @@ public class SecurityConfig {
                         .frameOptions(f -> f.deny()))
                 .authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout",
+                        .requestMatchers("/api/v1/auth/login", "/api/v1/auth/verify", "/api/v1/auth/refresh", "/api/v1/auth/logout",
                                 "/api/v1/auth/registration-requests", "/api/v1/auth/password-reset-requests",
-                                "/api/v1/auth/password/complete").permitAll()
+                                "/api/v1/auth/password/complete", "/api/v1/auth/password/challenge",
+                                "/api/v1/security/device-attestation").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/api/**").authenticated()
@@ -60,6 +64,8 @@ public class SecurityConfig {
                         .accessDeniedHandler(new RestAccessDeniedHandler(recorder, mapper)))
                 .addFilterBefore(new JwtAuthenticationFilter(jwt, validator, touch), UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(new IpRuleFilter(ipRules, ipResolver, recorder, mapper), JwtAuthenticationFilter.class)
+                .addFilterBefore(new com.suma.ipmonitoring.SignInObservationFilter(ipResolver, activity, devices, props),
+                        org.springframework.web.filter.CorsFilter.class)
                 .httpBasic(b -> b.disable())
                 .formLogin(f -> f.disable())
                 .logout(l -> l.disable());

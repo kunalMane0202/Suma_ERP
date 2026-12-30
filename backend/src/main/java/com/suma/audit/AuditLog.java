@@ -17,6 +17,8 @@ public class AuditLog {
     private UUID id;
     @Column(name = "actor_id")
     private UUID actorId;
+    @Column(name = "project_id")
+    private UUID projectId;
     @Column(name = "actor_username", length = 80)
     private String actorUsername;
     @Column(nullable = false, length = 80)

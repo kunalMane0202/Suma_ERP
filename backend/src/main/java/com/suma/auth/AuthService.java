@@ -5,6 +5,8 @@ import com.suma.common.ApiException;
 import com.suma.common.ClientInfo;
 import com.suma.config.SumaProperties;
 import com.suma.ipmonitoring.IpRuleService;
+import com.suma.ipmonitoring.SignInDevices;
+import com.suma.ipmonitoring.SignInRequest;
 import com.suma.security.JwtService;
 import com.suma.security.SessionTouchService;
 import com.suma.security.SessionValidator;
@@ -53,6 +55,9 @@ public class AuthService {
     private final ProfileService profiles;
     private final Duration refreshTtl;
     private final Clock clock;
+    private final TrustAuthentication trust;
+    private final TrustPasskeys passkeys;
+    private final SignInDevices devices;
     /** BCrypt hash of a random value; used to equalise timing for unknown usernames. */
     private final String dummyHash;
 
@@ -61,7 +66,7 @@ public class AuthService {
                        LoginActivityService loginActivity, LoginRateLimiter rateLimiter, IpRuleService ipRules,
                        SettingsService settings, SessionValidator sessionValidator, SessionTouchService sessionTouch,
                        List<SessionLifecycleListener> listeners, AuditService audit, ProfileService profiles,
-                       SumaProperties props, Clock clock) {
+                       SumaProperties props, Clock clock, TrustAuthentication trust, TrustPasskeys passkeys, SignInDevices devices) {
         this.users = users;
         this.sessions = sessions;
         this.refreshTokens = refreshTokens;
@@ -79,14 +84,20 @@ public class AuthService {
         this.profiles = profiles;
         this.refreshTtl = Duration.ofHours(props.jwt().refreshTtlHours());
         this.clock = clock;
+        this.trust = trust;
+        this.passkeys = passkeys;
+        this.devices = devices;
         this.dummyHash = encoder.encode(UUID.randomUUID().toString());
     }
 
     public record LoginResult(String accessToken, String refreshToken, Duration refreshTtl, AuthDtos.MeResponse me) {}
+    public record SignIn(LoginResult credentials, TrustAuthentication.ChallengeResponse challenge,
+                         TrustAuthentication.Verification verification) {}
 
     @Transactional(noRollbackFor = ApiException.class)
-    public LoginResult login(AuthDtos.LoginRequest req, ClientInfo ci, String profileToken) {
+    public SignIn login(AuthDtos.LoginRequest req, ClientInfo ci, String trustedDevice, String profileToken) {
         String username = req.username().trim();
+        SignInRequest.identify(null, username);
         if (!rateLimiter.tryAcquire("login:" + ci.ip())) {
             loginActivity.recordFailure(username, null, "RATE_LIMITED", ci);
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", "Too many login attempts. Please wait and try again.");
@@ -102,6 +113,7 @@ public class AuthService {
             throw invalidCredentials();
         }
         User user = found.get();
+        SignInRequest.identify(user.getId(), user.getUsername());
         Instant now = Instant.now(clock);
         if ("INACTIVE".equals(user.getStatus())) {
             loginActivity.recordFailure(username, user.getId(), "ACCOUNT_DISABLED", ci);
@@ -112,15 +124,12 @@ public class AuthService {
             throw new ApiException(HttpStatus.LOCKED, "ACCOUNT_LOCKED", "Account temporarily locked after repeated failed logins. Try again later.");
         }
         if (!encoder.matches(req.password(), user.getPasswordHash())) {
-            int failures = user.getFailedLoginCount() + 1;
-            user.setFailedLoginCount(failures);
-            if (failures >= settings.getInt("security.max_failed_logins", 5)) {
-                user.setLockedUntil(now.plus(Duration.ofMinutes(settings.getInt("security.lock_minutes", 15))));
-                user.setFailedLoginCount(0);
-                audit.log("ACCOUNT_TEMP_LOCKED", "User", user.getId(), "Locked after " + failures + " failed logins from " + ci.ip());
-            }
-            users.save(user);
             loginActivity.recordFailure(username, user.getId(), "INVALID_CREDENTIALS", ci);
+            int threshold = settings.getInt("security.max_failed_logins", 5);
+            var until = now.plus(Duration.ofMinutes(settings.getInt("security.lock_minutes", 15)));
+            if (users.countFailedPassword(user.getId(), threshold, now, until)) {
+                audit.log("ACCOUNT_TEMP_LOCKED", "User", user.getId(), "Locked after " + threshold + " failed logins from " + ci.ip());
+            }
             throw invalidCredentials();
         }
         if ("LOCKED".equals(user.getStatus())) {
@@ -128,6 +137,50 @@ public class AuthService {
             throw new ApiException(HttpStatus.LOCKED, "ACCOUNT_LOCKED", "Account is locked. Contact an administrator.");
         }
 
+        boolean newBrowserVerification = devices.recognize(user.getId());
+        boolean mfaRequired = trust.required(user) || newBrowserVerification;
+        if (req.recoverPasskey() && trust.passkeyRequired(user) && trust.enrolled(user.getId()) && passkeys.hasKey(user.getId())) {
+            return new SignIn(null, trust.startPasskeyRecovery(user.getId(), ci.ip()), null);
+        }
+        if (mfaRequired && (newBrowserVerification || !trust.trusted(user, trustedDevice))) {
+            var challenge = trust.passkeyRequired(user) && trust.enrolled(user.getId()) && passkeys.hasKey(user.getId())
+                    ? passkeys.start(user, ci.ip(), false, List.of()) : trust.startLogin(user, ci.ip());
+            SignInRequest.method(challenge.method());
+            return new SignIn(null, challenge, null);
+        }
+        return new SignIn(createSession(user, ci, mfaRequired ? "TRUSTED_DEVICE" : "PASSWORD", profileToken), null, null);
+    }
+
+    @Transactional(noRollbackFor = ApiException.class)
+    public SignIn verify(AuthDtos.VerificationRequest request, ClientInfo ci, String profileToken) {
+        if (ipRules.evaluate(ci.ip()) != IpRuleService.Decision.ALLOW) throw ApiException.forbidden("Login from this network address is not permitted");
+        var challenge = trust.lockLogin(request.id(), ci.ip());
+        User user = users.findById(challenge.userId()).filter(User::isActive).orElseThrow(TrustAuthentication::invalid);
+        SignInRequest.identify(user.getId(), user.getUsername());
+        SignInRequest.method(challenge.purpose());
+        devices.recognize(user.getId());
+        if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(Instant.now(clock))) throw TrustAuthentication.invalid();
+        trust.limit("trust-login-verify", user.getId(), ci.ip());
+        if ("PASSKEY_RECOVERY".equals(challenge.purpose())) {
+            trust.authorizePasskeyReplacement(challenge, request.code());
+            endOtherSessions(user.getId(), null, "Passkey recovery", user.getId());
+            return new SignIn(null, passkeys.start(user, ci.ip(), true, List.of()), null);
+        }
+        if (challenge.purpose().startsWith("PASSKEY_")) {
+            passkeys.finish(challenge, request.credential());
+            return new SignIn(createSession(user, ci, "PASSKEY", profileToken), null, null);
+        }
+        boolean privileged = trust.passkeyRequired(user);
+        var verified = trust.verifyLogin(challenge, request.code(), request.remember(), ci.browser(), privileged);
+        if (SignInRequest.current() != null) SignInRequest.current().trusted = verified.deviceToken() != null;
+        if (privileged) {
+            return new SignIn(null, passkeys.start(user, ci.ip(), !passkeys.hasKey(user.getId()), verified.recoveryCodes()), null);
+        }
+        return new SignIn(createSession(user, ci, "TOTP", profileToken), null, verified);
+    }
+
+    private LoginResult createSession(User user, ClientInfo ci, String method, String profileToken) {
+        Instant now = Instant.now(clock);
         user.setFailedLoginCount(0);
         user.setLockedUntil(null);
         user.setLastLoginAt(now);
@@ -135,6 +188,11 @@ public class AuthService {
 
         UserSession s = new UserSession();
         s.setUserId(user.getId());
+        s.setAuthMethod(method);
+        if (SignInRequest.current() != null) {
+            s.setBrowserDeviceId(SignInRequest.current().deviceId);
+            if ("TRUSTED_DEVICE".equals(method)) SignInRequest.current().trusted = true;
+        }
         s.setIpAddress(ci.ip());
         s.setIpVersion(ci.ipVersion());
         s.setLastIp(ci.ip());
@@ -145,9 +203,11 @@ public class AuthService {
         s.setCreatedAt(now);
         s.setLastSeenAt(now);
         s.setExpiresAt(now.plus(refreshTtl));
-        sessions.save(s);
+        sessions.saveAndFlush(s);
+        devices.markAuthenticated(user.getId());
+        if ("TOTP".equals(method) || "PASSKEY".equals(method)) trust.markVerified(s.getId());
         sessionActivity.save(SessionActivityLog.of(s.getId(), user.getId(), "CREATED", ci.ip(), user.getId(), null));
-        loginActivity.recordSuccess(user.getId(), user.getUsername(), s.getId(), ci);
+        loginActivity.recordSuccess(user.getId(), user.getUsername(), s.getId(), ci, method);
         for (SessionLifecycleListener l : listeners) l.onLogin(user, s, ci);
 
         String refresh = newRefreshToken(s, now);
@@ -159,7 +219,7 @@ public class AuthService {
     public LoginResult refresh(String rawRefreshToken, ClientInfo ci) {
         if (rawRefreshToken == null || rawRefreshToken.isBlank()) throw ApiException.unauthorized("NO_REFRESH_TOKEN", "Not signed in");
         Instant now = Instant.now(clock);
-        RefreshToken token = refreshTokens.findByTokenHash(hash(rawRefreshToken))
+        RefreshToken token = refreshTokens.findForRotation(hash(rawRefreshToken))
                 .orElseThrow(() -> ApiException.unauthorized("INVALID_REFRESH_TOKEN", "Session is no longer valid"));
         UserSession s = sessions.findById(token.getSessionId())
                 .orElseThrow(() -> ApiException.unauthorized("INVALID_REFRESH_TOKEN", "Session is no longer valid"));
@@ -168,6 +228,7 @@ public class AuthService {
             if (s.isActive()) {
                 endSession(s, "TERMINATED", "Refresh token reuse detected", null, "ADMIN_TERMINATED", now);
                 sessionActivity.save(SessionActivityLog.of(s.getId(), s.getUserId(), "TOKEN_REUSE_DETECTED", ci.ip(), null, null));
+                audit.log("REFRESH_TOKEN_REUSE", "UserSession", s.getId(), null);
                 log.warn("Refresh token reuse detected for session {}", s.getId());
             }
             throw ApiException.unauthorized("INVALID_REFRESH_TOKEN", "Session is no longer valid");
@@ -181,6 +242,10 @@ public class AuthService {
         if (!user.isActive()) {
             endSession(s, "TERMINATED", "User not active", null, "ADMIN_TERMINATED", now);
             throw ApiException.unauthorized("ACCOUNT_DISABLED", "Account is not active");
+        }
+        if (!trust.permitsSession(user, s.getAuthMethod()) || devices.blocked(user.getId(), s.getBrowserDeviceId())) {
+            endSession(s, "TERMINATED", "Authentication policy requires a new sign-in", null, "ADMIN_TERMINATED", now);
+            throw ApiException.unauthorized("MFA_REQUIRED", "Sign in again to verify your account");
         }
         token.setUsedAt(now);
         String refresh = newRefreshToken(s, now);
@@ -225,6 +290,7 @@ public class AuthService {
 
     @Transactional
     public void changePassword(UUID userId, UUID currentSessionId, AuthDtos.ChangePasswordRequest req) {
+        trust.requireRecentForEnrolled(userId, currentSessionId);
         User u = users.findById(userId).orElseThrow(() -> ApiException.notFound("User"));
         if (!encoder.matches(req.currentPassword(), u.getPasswordHash())) throw ApiException.badRequest("Current password is incorrect");
         u.setPasswordHash(encoder.encode(req.newPassword()));
@@ -235,6 +301,7 @@ public class AuthService {
     /** Ends every active session of a user except {@code keep} (may be null). Used after password changes and resets. */
     @Transactional
     public int endOtherSessions(UUID userId, UUID keep, String reason, UUID actor) {
+        trust.revokeDevices(userId);
         Instant now = Instant.now(clock);
         int n = 0;
         for (UserSession s : sessions.findByUserIdAndStatus(userId, "ACTIVE")) {
@@ -243,6 +310,32 @@ public class AuthService {
             n++;
         }
         return n;
+    }
+
+    @Transactional
+    public void endOwnSession(UUID userId, UUID id) {
+        UserSession session = sessions.findById(id).filter(s -> userId.equals(s.getUserId()))
+                .orElseThrow(() -> ApiException.notFound("Session"));
+        endSession(session, "TERMINATED", "Ended from Trust Center", userId, "USER_LOGOUT", Instant.now(clock));
+    }
+
+    public void requireSensitiveAction(com.suma.security.AuthUser actor) {
+        trust.requireRecentForEnrolled(actor.id(), actor.sessionId());
+    }
+
+    @Transactional
+    public TrustAuthentication.ChallengeResponse enrollAuthenticator(UUID userId, String password, ClientInfo ci) {
+        trust.lockAccount(userId);
+        User user = users.findById(userId).filter(User::isActive).orElseThrow(TrustAuthentication::invalid);
+        trust.limit("trust-enroll", userId, ci.ip());
+        if (!encoder.matches(password, user.getPasswordHash())) throw invalidCredentials();
+        if (trust.enrolled(userId)) {
+            trust.requireRecent(userId, com.suma.security.CurrentUser.get().sessionId());
+            trust.resetAuthenticator(userId);
+        }
+        trust.requireEnrollment(userId);
+        endOtherSessions(userId, null, "Authenticator enrollment", userId);
+        return trust.startLogin(user, ci.ip());
     }
 
     private String newRefreshToken(UserSession s, Instant now) {

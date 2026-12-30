@@ -1,6 +1,6 @@
 import { motion, useReducedMotion } from 'motion/react';
 import { Tooltip } from '@/components/ui/tooltip';
-import { duration, time } from '@/utils/format';
+import { duration, formatTimestamp, time } from '@/utils/format';
 import { cn } from '@/utils/cn';
 
 export interface TimelineInput {
@@ -12,14 +12,13 @@ export interface TimelineInput {
 }
 
 function minuteOfDay(iso: string, tz: string): number {
-  const parts = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: tz }).formatToParts(new Date(iso));
-  const h = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
-  const m = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
-  return h * 60 + m;
+  const clock = formatTimestamp(iso, tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }, 'en-GB');
+  const [hours, minutes] = clock.split(':').map(Number);
+  return hours * 60 + minutes;
 }
 
 function dateIn(iso: string, tz: string): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+  return formatTimestamp(iso, tz, { year: 'numeric', month: '2-digit', day: '2-digit' }, 'en-CA');
 }
 
 /**

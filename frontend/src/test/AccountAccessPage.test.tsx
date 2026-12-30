@@ -40,14 +40,20 @@ describe('account access pages', () => {
     expect(apiPost).toHaveBeenCalledWith('/auth/password-reset-requests', { email: 'morgan@example.com' });
   });
 
-  it('submits the token from the email fragment to set a password', async () => {
+  it('verifies the invitation and submits the email code before setting a password', async () => {
+    apiPost.mockResolvedValueOnce({ data: { method: 'EMAIL_OTP', challengeId: 'verification-id' } });
     render(<MemoryRouter initialEntries={['/set-password#token=single-use-token']}><PasswordActionPage /></MemoryRouter>);
+    await userEvent.click(screen.getByRole('button', { name: 'Continue to verification' }));
+    expect(apiPost).toHaveBeenCalledWith('/auth/password/challenge', { token: 'single-use-token' });
+    await userEvent.type(await screen.findByLabelText('Email verification code'), '123456');
     await userEvent.type(screen.getByLabelText('New password'), 'Secure-pass12');
     await userEvent.type(screen.getByLabelText('Confirm password'), 'Secure-pass12');
     await userEvent.click(screen.getByRole('button', { name: 'Set password' }));
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/auth/password/complete', {
       token: 'single-use-token',
       newPassword: 'Secure-pass12',
+      challengeId: 'verification-id',
+      code: '123456',
     }));
     expect(await screen.findByRole('status')).toHaveTextContent('Your password is set');
   });

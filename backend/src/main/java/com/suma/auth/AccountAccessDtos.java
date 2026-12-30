@@ -20,11 +20,15 @@ public final class AccountAccessDtos {
                                             @NotBlank @Size(min = 10, max = 100)
                                             @Pattern(regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).+$",
                                                     message = "must contain upper, lower case letters and a digit")
-                                            String newPassword) {}
+                                            String newPassword, UUID challengeId, @Size(max = 100) String code) {}
+    public record PasswordChallengeRequest(@NotBlank @Size(max = 100) String token) {}
+    public record PasswordChallengeResponse(String method, UUID challengeId) {}
 
     public record ApproveRequest(@NotBlank @Size(max = 40) @Pattern(regexp = "^[A-Za-z0-9_-]+$") String employeeCode,
                                  @NotBlank @Size(min = 3, max = 80) @Pattern(regexp = "^[A-Za-z0-9._-]+$") String username,
-                                 @NotBlank @Pattern(regexp = "ADMIN|MANAGER|TEAM_LEADER|L1|L2|L3") String role) {}
+                                 @NotBlank @Pattern(regexp = "ADMIN|MANAGER|TEAM_LEADER|L1|L2|L3") String role,
+                                 @jakarta.validation.constraints.AssertTrue(message = "Verify the identity against an HR-approved record")
+                                 boolean hrVerified) {}
 
     public record RegistrationRequestSummary(UUID id, String fullName, String email, Instant createdAt) {}
 
