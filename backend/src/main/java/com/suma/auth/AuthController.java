@@ -53,14 +53,22 @@ public class AuthController {
     public ResponseEntity<?> login(@Valid @RequestBody AuthDtos.LoginRequest req, HttpServletRequest http,
             @CookieValue(name = PROFILE_COOKIE, required = false) String previousProfile,
             jakarta.servlet.http.HttpServletResponse response,
-                                   @CookieValue(name = TRUST_COOKIE, required = false) String device) {
+            @CookieValue(name = TRUST_COOKIE, required = false) String device) {
         checkCookieOrigin(http);
         String profile = BrowserProfile.token(previousProfile);
         var result = auth.login(req, ipResolver.clientInfo(http), device, profile);
         response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(PROFILE_COOKIE, profile)
-                .httpOnly(true).secure(secureCookie).sameSite("Strict").path(COOKIE_PATH)
+                .httpOnly(true).secure(secureCookie).sameSite("Strict").path(COOKIE_PATH + "/login")
                 .maxAge(Duration.ofDays(365)).build().toString());
+        if (result.challenge() != null) {
+            response.addHeader(HttpHeaders.SET_COOKIE, verificationProfile(profile, Duration.ofMinutes(10)));
+        }
         return signIn(result);
+    }
+
+    private String verificationProfile(String value, Duration ttl) {
+        return ResponseCookie.from(PROFILE_COOKIE, value).httpOnly(true).secure(secureCookie)
+                .sameSite("Strict").path(COOKIE_PATH + "/verify").maxAge(ttl).build().toString();
     }
 
     @PostMapping("/verify")
@@ -70,9 +78,7 @@ public class AuthController {
         checkCookieOrigin(http);
         String profile = BrowserProfile.token(previousProfile);
         var result = auth.verify(req, ipResolver.clientInfo(http), profile);
-        response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(PROFILE_COOKIE, profile)
-                .httpOnly(true).secure(secureCookie).sameSite("Strict").path(COOKIE_PATH)
-                .maxAge(Duration.ofDays(365)).build().toString());
+        response.addHeader(HttpHeaders.SET_COOKIE, verificationProfile("", Duration.ZERO));
         return signIn(result);
     }
 
