@@ -24,7 +24,7 @@ import java.time.Duration;
 @Tag(name = "Authentication")
 public class AuthController {
     static final String REFRESH_COOKIE = "suma_rt";
-    static final String PROFILE_COOKIE = "suma_browser";
+    static final String PROFILE_COOKIE = "suma_reporting_profile";
     private static final String TRUST_COOKIE = "suma_trusted";
     private static final String COOKIE_PATH = "/api/v1/auth";
     private final AuthService auth;
